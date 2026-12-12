@@ -71,6 +71,18 @@ The relay only accepts pages from this machine (localhost) and clients without a
 Origin (OBS), so other websites cannot read the face stream. The app's server
 listens on 127.0.0.1 only. Set `ANIMIFY_PORT` to use another port than 7420.
 
+OBS places a new 1080 × 1080 source at the top left of a 1920 × 1080 canvas: drag
+it into place or use *Transform → Fit to screen*. The first time you open OBS from
+Finder, macOS asks you to confirm opening an app downloaded from the internet.
+
+**Checking the OBS setup.** `npm run verify:obs` builds the app, starts it and a
+real OBS, adds a Browser Source on the output address, plays a face over the relay
+and checks what OBS captures: the character is drawn, the transparent background
+stays transparent, she follows the face, and `bg=green` is exact chroma green.
+OBS must be closed and ports 7420, 4455 and 9333 free. It sets your OBS
+configuration aside for the run and puts it back afterwards. Results and
+screenshots go to `qa_output/obs/`.
+
 ## How it fits together
 
 ```

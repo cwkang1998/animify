@@ -122,10 +122,6 @@ async function main() {
   session.defaultSession.setPermissionCheckHandler((wc, permission, origin) =>
     permission === 'media' ? isOwnUrl(origin) : false
   );
-  if (!HIDDEN && process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('camera') !== 'granted') {
-    await systemPreferences.askForMediaAccess('camera');
-  }
-
   if (!DEV_URL && !existsSync(path.join(DIST, 'vtuber.html'))) {
     dialog.showErrorBox('Animify Studio', 'The studio has not been built yet. Run "npm run app" (it builds first).');
     app.quit();
@@ -150,6 +146,10 @@ async function main() {
   });
 
   createStudio();
+  // Asked after the studio is up, so an unanswered prompt never hides the window or the OBS address.
+  if (!HIDDEN && process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('camera') !== 'granted') {
+    systemPreferences.askForMediaAccess('camera');
+  }
   app.on('activate', () => {
     if (!studio) createStudio();
   });

@@ -17,7 +17,8 @@
     "schema": "node scripts/generate_schemas.ts",
     "qa": "npm run build && python3 scripts/capture_qa_screenshots.py",
     "app": "npm run build && electron .",
-    "app:dev": "ANIMIFY_DEV_URL=http://127.0.0.1:5173 electron ."
+    "app:dev": "ANIMIFY_DEV_URL=http://127.0.0.1:5173 electron .",
+    "verify:obs": "node scripts/verify_desktop_obs.mjs"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^1.4.0",
