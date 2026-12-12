@@ -4,6 +4,7 @@ import type { WindSample } from '../physics';
 import { Spring1D } from '../physics';
 import { createClippedIrisMaterial, createDeformableLayerMaterial } from '../shaders';
 import { compileDeformer, type CompiledDeformer } from './deformers';
+import { applyFaceToParams, blendBlink, publishFaceSignals, type FaceDrive } from './faceDrive';
 import type { CharacterManifest, ExpressionSpec, RigTemplate, RoleRig } from './schema';
 import { CompiledLinear, SignalTable } from './signals';
 import { Talker } from './talk';
@@ -79,6 +80,8 @@ export interface RigFrameInput {
   explodeAmount: number;
   showWire: boolean;
   wireOpacity: number;
+  /** A tracked performer's face. While its weight is above 0 it drives the head, eyes, brows and mouth. */
+  face?: FaceDrive | null;
 }
 
 interface RigLayer {
@@ -455,9 +458,11 @@ export class CharacterRig {
       sig.values[this.paramSlots[i]] = this.paramState[i];
     }
     if (this.mouth) this.stepTalk(dt, exprRate, this.mouth);
+    publishFaceSignals(sig, input.face);
+    applyFaceToParams(sig, input.face);
 
     this.stepWalk(dt, input.moveInput);
-    this.stepEyes(this.stepBlink(dt));
+    this.stepEyes(blendBlink(this.stepBlink(dt), input.face));
 
     // A twitch fires one of its signals for a single frame, as an impulse.
     for (const tw of this.twitches) {
@@ -476,9 +481,15 @@ export class CharacterRig {
     }
 
     // Head pose, and its velocity (which kicks hair and ear springs).
-    const headYaw = clamp(this.headYaw.eval(), -1, 1);
-    const headPitch = clamp(this.headPitch.eval(), -1, 1);
-    const headRoll = clamp(this.headRoll.eval(), -rig.head.rollLimit, rig.head.rollLimit);
+    const faceWeight = clamp(input.face?.weight ?? 0, 0, 1);
+    const face = input.face;
+    const headYaw = clamp(this.headYaw.eval() + (face ? face.yaw * faceWeight : 0), -1, 1);
+    const headPitch = clamp(this.headPitch.eval() + (face ? face.pitch * faceWeight : 0), -1, 1);
+    const headRoll = clamp(
+      this.headRoll.eval() + (face ? face.roll * faceWeight : 0),
+      -rig.head.rollLimit,
+      rig.head.rollLimit
+    );
     const velDt = Math.max(dt, 1e-3);
     sig.set('head.yaw', headYaw);
     sig.set('head.pitch', headPitch);
@@ -536,7 +547,7 @@ export class CharacterRig {
     values[mouth.closedSlots[0]] += firstExtra * share;
   }
 
-  /** Returns how closed the eyes are from blinking alone, 0..1. */
+  /** Returns how closed the eyes are from the automatic blink alone, 0..1. */
   private stepBlink(dt: number): number {
     const blink = this.rig.eyes.blink;
     this.blinkTimer -= dt;
@@ -560,7 +571,8 @@ export class CharacterRig {
   }
 
   /**
-   * Eye signals: openness combines the expression with the blink, and the happy
+   * Eye signals: openness combines the expression with the blink (below 0 when a
+   * tracked face opens its eyes wide), and the happy
    * (closed-arc) lid takes over from the open lid for the expression and for the
    * deepest part of a blink.
    */
@@ -571,7 +583,7 @@ export class CharacterRig {
     const happyFromBlink = Math.max(0, (blinkClose - BLINK_HAPPY_LID_FROM) / (1 - BLINK_HAPPY_LID_FROM));
     const openFadeFromBlink = Math.max(0, (blinkClose - BLINK_OPEN_LID_FROM) / (1 - BLINK_OPEN_LID_FROM));
     sig.set('eye.open', clamp(sig.get(eyes.openParam) * (1 - blinkClose), 0, MAX_EYE_OPEN));
-    sig.set('eye.blink', blinkClose);
+    sig.set('eye.blink', Math.max(0, blinkClose));
     sig.set('eye.happyLid', clamp(Math.max(happy, happyFromBlink), 0, 1));
     sig.set('eye.openLid', clamp(1 - happy * MAX_EYE_OPEN - openFadeFromBlink, 0, 1));
   }
@@ -587,8 +599,10 @@ export class CharacterRig {
     const rig = this.rig;
 
     const [gazeLimitX, gazeLimitY] = rig.eyes.gaze.limit;
-    const gazeX = clamp(this.gazeX.eval(), -gazeLimitX, gazeLimitX);
-    const gazeY = clamp(this.gazeY.eval(), -gazeLimitY, gazeLimitY);
+    const face = input.face;
+    const faceWeight = clamp(face?.weight ?? 0, 0, 1);
+    const gazeX = clamp(this.gazeX.eval() + (face ? face.gazeX * gazeLimitX * faceWeight : 0), -gazeLimitX, gazeLimitX);
+    const gazeY = clamp(this.gazeY.eval() + (face ? face.gazeY * gazeLimitY * faceWeight : 0), -gazeLimitY, gazeLimitY);
     const eyeOpen = sig.get('eye.open');
 
     const headRoll = sig.get('head.roll');

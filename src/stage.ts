@@ -3,13 +3,26 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { DeformableLayer } from './deformableMesh';
 import { WindField, type WindSample } from './physics';
 import { CharacterRig } from './rig/characterRig';
+import { NEUTRAL_FACE, type FaceDrive } from './rig/faceDrive';
 import type { CharacterManifest, RigTemplate, SceneManifest } from './rig/schema';
 import { createBackgroundPlaneMaterial } from './shaders';
 
 const { clamp, lerp, degToRad } = THREE.MathUtils;
 
-export const CAMERA_PRESETS = ['stage', 'closeup', 'exploded'] as const;
+export const CAMERA_PRESETS = ['stage', 'closeup', 'exploded', 'bust'] as const;
 export type CameraPreset = (typeof CAMERA_PRESETS)[number];
+
+/**
+ * What is drawn behind the character: the scene, nothing (a transparent canvas, for
+ * OBS Browser Sources and transparent windows) or a flat colour such as chroma green.
+ */
+export type Backdrop = { kind: 'scene' } | { kind: 'transparent' } | { kind: 'color'; color: string };
+
+/** Bust framing for streaming: zoom 1 shows head to waist; offsetY moves her up or down the frame. */
+export interface BustFraming {
+  zoom: number;
+  offsetY: number;
+}
 
 const CAM_FOV = 36;
 /** The stage camera's rest position: centred, looking down -z at the scene. */
@@ -33,6 +46,14 @@ const CLOSEUP_CAM_Z = 1.06;
 const CLOSEUP_LOOK_Z = 0.02;
 const CLOSEUP_HEAD_OFFSET_Y = 0.03;
 const CLOSEUP_POINTER_DRIFT = new THREE.Vector2(0.035, 0.02);
+
+/** Bust view (streaming): a fixed head-to-waist shot, centred on her. */
+const BUST_CAM_Z = 1.38;
+const BUST_LOOK_BELOW_HEAD = 0.07;
+
+/** A tracked face eases toward each new sample at this rate, so 30 Hz tracking draws smoothly at 60 fps. */
+const FACE_RATE = 28;
+const STAGE_BACKGROUND = 0x161a24;
 
 /** Layers view: a three-quarter orbit that shows the layers fanned out in depth. */
 const EXPLODED_CAM_POS = new THREE.Vector3(3.55, 0.46, 2.55);
@@ -125,7 +146,13 @@ export class Live2DStage {
   private pointerTarget = new THREE.Vector2();
   private pointerSmooth = new THREE.Vector2();
   private gazeLocked = false;
+  private pointerEnabled = true;
   private walkInput = 0;
+
+  private faceTarget: FaceDrive = { ...NEUTRAL_FACE };
+  private readonly face: FaceDrive = { ...NEUTRAL_FACE };
+  private framing: BustFraming = { zoom: 1, offsetY: 0 };
+  private backdrop: Backdrop = { kind: 'scene' };
 
   private readonly wind = new WindField();
   private camTargetPos = new THREE.Vector3(0, STAGE_CAM_Y, STAGE_CAM_Z);
@@ -135,10 +162,12 @@ export class Live2DStage {
   private elapsed = 0;
 
   constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    // alpha: true so the transparent backdrop composites (premultiplied) over whatever is behind the page.
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NoToneMapping;
-    this.scene.background = new THREE.Color(0x161a24);
+    this.renderer.setClearColor(0x000000, 0);
+    this.scene.background = new THREE.Color(STAGE_BACKGROUND);
 
     this.camera = new THREE.PerspectiveCamera(CAM_FOV, 1, 0.08, 40);
     this.camera.position.copy(this.camTargetPos);
@@ -201,6 +230,7 @@ export class Live2DStage {
       this.buildPetals(sceneManifest.particles.count, sceneManifest.particles.colors);
     }
     this.buildExplodedGuides();
+    this.setBackdrop(this.backdrop);
 
     this.clock.start();
     this.renderer.setAnimationLoop(this.frame);
@@ -389,6 +419,35 @@ export class Live2DStage {
     this.pointerSmooth.copy(this.pointerTarget);
   }
 
+  /** When off, the pointer no longer moves her gaze or the camera (she looks ahead unless a face drives her). */
+  public setPointerEnabled(enabled: boolean): void {
+    this.pointerEnabled = enabled;
+    if (!enabled && !this.gazeLocked) this.pointerTarget.set(0, 0);
+  }
+
+  /**
+   * The latest tracked face, or null when there is none. The puppet eases toward
+   * each sample; a null eases her back to her idle animation.
+   */
+  public setFaceDrive(face: FaceDrive | null): void {
+    if (face) Object.assign(this.faceTarget, face);
+    else this.faceTarget.weight = 0;
+  }
+
+  public setBustFraming(framing: BustFraming): void {
+    this.framing = { zoom: clamp(framing.zoom, 0.5, 3), offsetY: clamp(framing.offsetY, -1, 1) };
+  }
+
+  public setBackdrop(backdrop: Backdrop): void {
+    this.backdrop = backdrop;
+    const showScene = backdrop.kind === 'scene';
+    this.bgGroup.visible = showScene;
+    this.petalGroup.visible = showScene;
+    if (backdrop.kind === 'scene') this.scene.background = new THREE.Color(STAGE_BACKGROUND);
+    else if (backdrop.kind === 'transparent') this.scene.background = null;
+    else this.scene.background = new THREE.Color(backdrop.color);
+  }
+
   /** Walk input: -1 walks left, 1 right, 0 stands still. */
   public setWalkInput(direction: number): void {
     this.walkInput = Math.sign(direction);
@@ -411,7 +470,7 @@ export class Live2DStage {
   };
 
   private onPointerMove = (e: PointerEvent): void => {
-    if (this.gazeLocked) return;
+    if (this.gazeLocked || !this.pointerEnabled) return;
     const nx = (e.clientX / window.innerWidth) * 2 - 1;
     const ny = 1 - (e.clientY / window.innerHeight) * 2;
     this.pointerTarget.set(clamp(nx, -1, 1), clamp(ny, -1, 1));
@@ -424,7 +483,9 @@ export class Live2DStage {
 
     this.pointerSmooth.lerp(this.pointerTarget, 1 - Math.exp(-POINTER_RATE * dt));
     this.explodeAmount = lerp(this.explodeAmount, this.preset === 'exploded' ? 1 : 0, 1 - Math.exp(-EXPLODE_RATE * dt));
-    this.softFocus = lerp(this.softFocus, this.preset === 'closeup' ? 1 : 0, 1 - Math.exp(-FOCUS_RATE * dt));
+    const wantsFocus = this.preset === 'closeup' || this.preset === 'bust';
+    this.softFocus = lerp(this.softFocus, wantsFocus ? 1 : 0, 1 - Math.exp(-FOCUS_RATE * dt));
+    this.easeFace(dt);
     this.explodedGuides.visible = this.explodeAmount > 0.08;
     const showWire = this.wireframe || this.explodeAmount > EXPLODE_WIRE_THRESHOLD;
     const wireOpacity = this.wireframe ? MESH_VIEW_WIRE_OPACITY : EXPLODE_WIRE_OPACITY * this.explodeAmount;
@@ -440,6 +501,7 @@ export class Live2DStage {
       explodeAmount: this.explodeAmount,
       showWire,
       wireOpacity,
+      face: this.face.weight > 1e-3 ? this.face : null,
     });
 
     this.updateBackground(t, wind, showWire, wireOpacity * BG_WIRE_OPACITY_SCALE);
@@ -447,6 +509,22 @@ export class Live2DStage {
     this.updateCamera(dt);
     this.renderer.render(this.scene, this.camera);
   };
+
+  private easeFace(dt: number): void {
+    const k = 1 - Math.exp(-FACE_RATE * dt);
+    const f = this.face;
+    const t = this.faceTarget;
+    f.weight = lerp(f.weight, t.weight, k);
+    f.yaw = lerp(f.yaw, t.yaw, k);
+    f.pitch = lerp(f.pitch, t.pitch, k);
+    f.roll = lerp(f.roll, t.roll, k);
+    f.eyeOpen = lerp(f.eyeOpen, t.eyeOpen, k);
+    f.mouthOpen = lerp(f.mouthOpen, t.mouthOpen, k);
+    f.smile = lerp(f.smile, t.smile, k);
+    f.browRaise = lerp(f.browRaise, t.browRaise, k);
+    f.gazeX = lerp(f.gazeX, t.gazeX, k);
+    f.gazeY = lerp(f.gazeY, t.gazeY, k);
+  }
 
   /** Background planes blur in closeups and sway in the wind where their swayMask allows. */
   private updateBackground(t: number, wind: WindSample, showWire: boolean, wireOpacity: number): void {
@@ -507,6 +585,14 @@ export class Live2DStage {
         CLOSEUP_CAM_Z
       );
       this.camTargetLook.set(walkX, headY, CLOSEUP_LOOK_Z);
+    } else if (this.preset === 'bust') {
+      const headY = this.rig.headPivot.y + this.rig.rootY;
+      const camZ = BUST_CAM_Z / this.framing.zoom;
+      // offsetY 1 moves her up by a third of the frame height.
+      const viewHeight = 2 * camZ * Math.tan(degToRad(CAM_FOV / 2));
+      const y = headY - BUST_LOOK_BELOW_HEAD / this.framing.zoom - this.framing.offsetY * viewHeight * 0.33;
+      this.camTargetPos.set(walkX, y, camZ);
+      this.camTargetLook.set(walkX, y, 0);
     } else {
       this.camTargetPos.copy(EXPLODED_CAM_POS);
       this.camTargetLook.copy(EXPLODED_LOOK);

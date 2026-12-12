@@ -1,0 +1,445 @@
+/*
+ * The studio: a monitor showing exactly what OBS will get, and a cel-paper control
+ * sheet beside it. Output views (?view=output) are the bare canvas.
+ */
+#studio {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  width: 100%;
+  height: 100%;
+}
+
+.monitor {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  /* Shows through the transparent backdrop, so you can see what OBS will key out. */
+  background-color: #2a2730;
+  background-image:
+    linear-gradient(45deg, #34313b 25%, transparent 25%),
+    linear-gradient(-45deg, #34313b 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #34313b 75%),
+    linear-gradient(-45deg, transparent 75%, #34313b 75%);
+  background-size: 24px 24px;
+  background-position: 0 0, 0 12px, 12px -12px, -12px 0;
+}
+
+.monitor #stage-canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.badge {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  padding: 6px 12px 6px 26px;
+  border-radius: 999px;
+  background: var(--cel);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--edge);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.badge::before {
+  content: '';
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: #9b938c;
+}
+
+.badge[data-state='live']::before {
+  background: #2f9e57;
+  box-shadow: 0 0 0 3px rgba(47, 158, 87, 0.25);
+}
+
+.badge[data-state='searching']::before {
+  background: var(--gold);
+}
+
+/* ---------------------------------------------------------------------------- */
+
+.panel {
+  overflow-y: auto;
+  background: var(--cel-solid);
+  border-left: 1px solid var(--edge);
+  padding: 18px 18px 28px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.panel-head h1 {
+  font-size: 26px;
+  font-weight: 900;
+  line-height: 1.1;
+}
+
+.sub {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.block {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--edge);
+}
+
+.block h2 {
+  display: inline;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.block > h2 {
+  display: block;
+  margin-bottom: 10px;
+}
+
+summary {
+  cursor: pointer;
+  margin-bottom: 4px;
+  list-style-position: inside;
+  color: var(--ink-soft);
+}
+
+details[open] summary {
+  margin-bottom: 10px;
+}
+
+kbd {
+  font: inherit;
+  font-size: 11px;
+  padding: 0 5px;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  letter-spacing: 0;
+}
+
+.help {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+  margin-bottom: 10px;
+}
+
+.status {
+  min-height: 1.4em;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--ink-soft);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.status.error {
+  color: var(--ribbon);
+  font-weight: 700;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.row > select,
+.row > .url {
+  flex: 1;
+  min-width: 0;
+}
+
+select,
+.url {
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.url {
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+.btn {
+  appearance: none;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid rgba(47, 31, 28, 0.22);
+  border-radius: 8px;
+  padding: 8px 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn:hover:not(:disabled) {
+  background: rgba(47, 31, 28, 0.06);
+}
+
+.btn.primary {
+  background: var(--ribbon);
+  border-color: var(--ribbon);
+  color: var(--cel-solid);
+}
+
+.btn.primary:hover:not(:disabled) {
+  background: #9c1f28;
+}
+
+.btn.quiet {
+  margin-top: 10px;
+  font-weight: 500;
+  color: var(--ink-soft);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.btn:focus-visible,
+select:focus-visible,
+.url:focus-visible,
+input:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 1px;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.check input {
+  accent-color: var(--ribbon);
+}
+
+/* Camera preview, mirrored like a mirror, with the tracked points over it. */
+.cam {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #2a2730;
+}
+
+.cam video,
+.cam canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cam.mirrored video,
+.cam.mirrored canvas {
+  transform: scaleX(-1);
+}
+
+.cam-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.45;
+  color: rgba(253, 249, 244, 0.7);
+}
+
+.cam.live .cam-empty {
+  display: none;
+}
+
+/* Live meters: signed values grow from the middle, the rest from the left. */
+.meters {
+  display: grid;
+  grid-template-columns: 52px 1fr;
+  gap: 6px 10px;
+  align-items: center;
+  margin-top: 14px;
+  font-size: 12px;
+}
+
+.meters dt {
+  color: var(--ink-soft);
+}
+
+.meters dd {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--edge);
+  overflow: hidden;
+}
+
+.meters dd span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: var(--ribbon);
+  border-radius: 3px;
+}
+
+.meters dd.signed::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -2px;
+  bottom: -2px;
+  width: 1px;
+  background: rgba(47, 31, 28, 0.35);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chips .chip {
+  font-size: 13px;
+  padding: 7px 12px;
+  border: 1px solid var(--edge);
+  background: #fff;
+}
+
+.chips .chip[aria-pressed='true'] {
+  background: var(--ribbon);
+  border-color: var(--ribbon);
+}
+
+.swatch::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 50%;
+  vertical-align: -1px;
+  background: var(--sw, transparent);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2);
+}
+
+.swatch.checker::before {
+  background: conic-gradient(#ccc 25%, #fff 0 50%, #ccc 0 75%, #fff 0) 0 0 / 5px 5px;
+}
+
+.swatch.custom {
+  position: relative;
+}
+
+.swatch.custom input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.slider {
+  display: grid;
+  grid-template-columns: 84px 1fr;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.slider input {
+  width: 100%;
+  accent-color: var(--ribbon);
+}
+
+.electron-only {
+  display: none;
+}
+
+.is-electron .electron-only {
+  display: flex;
+}
+
+.is-electron p.electron-only {
+  display: block;
+}
+
+@media (max-width: 760px) {
+  #studio {
+    grid-template-columns: 1fr;
+    grid-template-rows: 55vh auto;
+    height: auto;
+    min-height: 100%;
+  }
+
+  html,
+  body,
+  #app {
+    overflow: auto;
+  }
+
+  .panel {
+    border-left: 0;
+    border-top: 1px solid var(--edge);
+  }
+}
+
+/* ---------------------------------------------------------------------------- */
+/* Output view: only the character, over whatever the page sits on. */
+
+body.output,
+body.output #studio {
+  background: transparent;
+}
+
+html.output-root {
+  background: transparent;
+}
+
+body.output #studio {
+  display: block;
+}
+
+body.output .panel,
+body.output .badge {
+  display: none;
+}
+
+body.output .monitor {
+  position: fixed;
+  inset: 0;
+  background: transparent;
+}
+
+/* Frameless Electron output window: drag it anywhere. */
+body.output.is-electron .monitor {
+  -webkit-app-region: drag;
+}
+
+body.output .loading {
+  display: none;
+}
