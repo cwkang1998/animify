@@ -4,7 +4,7 @@ import type { WindSample } from '../physics';
 import { Spring1D } from '../physics';
 import { createClippedIrisMaterial, createDeformableLayerMaterial } from '../shaders';
 import { compileDeformer, type CompiledDeformer } from './deformers';
-import { applyFaceToParams, blendBlink, publishFaceSignals, type FaceDrive } from './faceDrive';
+import { applyFaceToBrows, blendBlink, publishFaceSignals, type FaceDrive } from './faceDrive';
 import type { CharacterManifest, ExpressionSpec, RigTemplate, RoleRig } from './schema';
 import { CompiledLinear, SignalTable } from './signals';
 import { Talker } from './talk';
@@ -28,10 +28,11 @@ const EXPRESSION_RATE = 9;
 /** Once talking stops and its weight eases below this, the mouth is the expression's alone again. */
 const TALK_SETTLED = 1e-3;
 /**
- * While talking, closed mouth params whose sum is below this hand the rest of it
- * to the first one, so an open-mouth expression still closes between syllables.
+ * When talking or a face drives the mouth, closed mouth params whose sum is below
+ * this hand the rest of it to the first one, so an open-mouth expression still
+ * closes between syllables.
  */
-const TALK_CLOSED_FLOOR = 0.05;
+const CLOSED_MOUTH_FLOOR = 0.05;
 
 const WALK_MAX_SPEED = 0.62;
 const WALK_LIMIT = 0.52;
@@ -80,7 +81,10 @@ export interface RigFrameInput {
   explodeAmount: number;
   showWire: boolean;
   wireOpacity: number;
-  /** A tracked performer's face. While its weight is above 0 it drives the head, eyes, brows and mouth. */
+  /**
+   * A tracked performer's face. While its weight is above 0 it drives the head,
+   * eyes and brows, and the mouth when the template has a `mouth`.
+   */
   face?: FaceDrive | null;
 }
 
@@ -114,6 +118,10 @@ interface MouthRig {
   talker: Talker;
   openSlot: number;
   closedSlots: number[];
+  /** The smiling closed param, or -1 when the template names none. */
+  smileSlot: number;
+  /** The closed params other than the smiling one. */
+  plainSlots: number[];
   talkOpenSlot: number;
   talkActiveSlot: number;
 }
@@ -147,6 +155,43 @@ function headSurfaceDepth(nx: number, ny: number): number {
 
 function randomBetween(range: [number, number]): number {
   return range[0] + Math.random() * (range[1] - range[0]);
+}
+
+/**
+ * Moves the mouth params by `weight` toward a mouth that is `open` (0..1) open:
+ * the open param takes `open` and the closed params share the rest. Given a
+ * `smile` (0..1) and a template smileParam, the smiling param takes that fraction
+ * of the closed share and the other closed params the remainder; otherwise all
+ * of them share it in proportion to their current values. Talking and a tracked
+ * face both move the mouth through this.
+ */
+function mixMouth(values: Float64Array, mouth: MouthRig, open: number, weight: number, smile?: number): void {
+  if (weight <= 0) return;
+  const closed = 1 - open;
+  if (smile === undefined || mouth.smileSlot < 0) {
+    shareClosedMouth(values, mouth.closedSlots, closed, weight);
+  } else {
+    values[mouth.smileSlot] = lerp(values[mouth.smileSlot], closed * smile, weight);
+    shareClosedMouth(values, mouth.plainSlots, closed * (1 - smile), weight);
+  }
+  values[mouth.openSlot] = lerp(values[mouth.openSlot], open, weight);
+}
+
+/**
+ * Moves the closed mouth params in `slots` by `weight` toward sharing `total` in
+ * proportion to their current values. Below the floor the first one makes up the
+ * difference.
+ */
+function shareClosedMouth(values: Float64Array, slots: number[], total: number, weight: number): void {
+  let sum = 0;
+  for (const slot of slots) sum += values[slot];
+  const firstExtra = Math.max(0, CLOSED_MOUTH_FLOOR - sum);
+  const scale = total / (sum + firstExtra);
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    const target = (values[slot] + (i === 0 ? firstExtra : 0)) * scale;
+    values[slot] = lerp(values[slot], target, weight);
+  }
 }
 
 /**
@@ -291,14 +336,22 @@ export class CharacterRig {
     this.blinkTimer = rig.eyes.blink.first;
 
     if (rig.mouth) {
-      const { openParam, closedParams, talk } = rig.mouth;
+      const { openParam, closedParams, smileParam, talk } = rig.mouth;
       if (closedParams.length === 0) throw new Error('Rig mouth: closedParams is empty');
       const missing = [openParam, ...closedParams].filter((p) => !(p in rig.params));
       if (missing.length > 0) throw new Error(`Rig mouth: ${missing.join(', ')} not in params`);
+      if (smileParam !== undefined && !closedParams.includes(smileParam)) {
+        throw new Error(`Rig mouth: smileParam ${smileParam} is not one of closedParams`);
+      }
+      if (smileParam !== undefined && closedParams.length < 2) {
+        throw new Error('Rig mouth: smileParam needs another closed param for the plain closed mouth');
+      }
       this.mouth = {
         talker: new Talker(talk),
         openSlot: sig.slot(openParam),
         closedSlots: closedParams.map((n) => sig.slot(n)),
+        smileSlot: smileParam === undefined ? -1 : sig.slot(smileParam),
+        plainSlots: closedParams.filter((n) => n !== smileParam).map((n) => sig.slot(n)),
         talkOpenSlot: sig.slot('talk.open'),
         talkActiveSlot: sig.slot('talk.active'),
       };
@@ -457,9 +510,11 @@ export class CharacterRig {
       this.paramState[i] = lerp(this.paramState[i], this.paramTarget[i], exprRate);
       sig.values[this.paramSlots[i]] = this.paramState[i];
     }
+    // Talking goes over the expression's mouth, and a tracked face over both, by its weight.
     if (this.mouth) this.stepTalk(dt, exprRate, this.mouth);
     publishFaceSignals(sig, input.face);
-    applyFaceToParams(sig, input.face);
+    if (this.mouth && input.face) this.faceMouth(input.face, this.mouth);
+    applyFaceToBrows(sig, input.face);
 
     this.stepWalk(dt, input.moveInput);
     this.stepEyes(blendBlink(this.stepBlink(dt), input.face));
@@ -531,20 +586,20 @@ export class CharacterRig {
     const envelope = mouth.talker.step(dt, this.talking);
     this.talkWeight = lerp(this.talkWeight, this.talking ? 1 : 0, rate);
     if (!this.talking && this.talkWeight < TALK_SETTLED) this.talkWeight = 0;
-    const weight = this.talkWeight;
-    values[mouth.talkOpenSlot] = envelope * weight;
-    values[mouth.talkActiveSlot] = weight;
-    if (weight === 0) return;
+    values[mouth.talkOpenSlot] = envelope * this.talkWeight;
+    values[mouth.talkActiveSlot] = this.talkWeight;
+    mixMouth(values, mouth, envelope, this.talkWeight);
+  }
 
-    const open = lerp(values[mouth.openSlot], envelope, weight);
-    values[mouth.openSlot] = open;
-    let closedSum = 0;
-    for (const slot of mouth.closedSlots) closedSum += values[slot];
-    // Below the floor, the first closed param makes up the difference.
-    const firstExtra = Math.max(0, TALK_CLOSED_FLOOR - closedSum);
-    const share = (1 - open) / (closedSum + firstExtra);
-    for (const slot of mouth.closedSlots) values[slot] *= share;
-    values[mouth.closedSlots[0]] += firstExtra * share;
+  /**
+   * The performer's mouth, by the face's weight. The smile is the face's or the
+   * mouth's own (an expression's cat smile still shows), whichever is larger.
+   */
+  private faceMouth(face: FaceDrive, mouth: MouthRig): void {
+    const values = this.signals.values;
+    const ownSmile = mouth.smileSlot >= 0 ? values[mouth.smileSlot] : 0;
+    const smile = clamp(Math.max(face.smile, ownSmile), 0, 1);
+    mixMouth(values, mouth, clamp(face.mouthOpen, 0, 1), clamp(face.weight, 0, 1), smile);
   }
 
   /** Returns how closed the eyes are from the automatic blink alone, 0..1. */

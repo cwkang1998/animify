@@ -211,15 +211,18 @@ exist:
 
 - `mouth_neutral`, `mouth_open` and `mouth_cat` are shown by the `mouthNeutral`,
   `mouthOpen` and `mouthCat` params; an expression sets which mouth shows.
-- Talking is driven by the template's `mouth` section: `openParam` is
-  `mouthOpen`, `closedParams` are `mouthNeutral` and `mouthCat`. While the
-  character talks (the Talk button or **T**, or `?talk=1`; the button shows
-  only when the template has a `mouth` section), `mouth_open` fades in and out
+- Talking and a tracked face drive the mouth through the template's `mouth`
+  section: `openParam` is `mouthOpen`, `closedParams` are `mouthNeutral` and
+  `mouthCat`, and `smileParam` is `mouthCat`. While the character talks (the
+  Talk button or **T**, or `?talk=1`; the button shows only when the template
+  has a `mouth` section), `mouth_open` fades in and out
   once per syllable over the expression's mouth, with the `talk.open` signal,
   and stretches down as it opens. The closed mouths share the rest, in the
   expression's proportions; when the expression's mouth is open,
   `mouth_neutral` takes it. So a closed mouth shows between syllables whatever
-  the expression. Give a talking character `mouth_open` and `mouth_neutral`,
+  the expression. A tracked face opens the mouth the same way, and its smile
+  shows `mouth_cat` as that share of the closed mouth (or the expression's own
+  cat smile, when larger). Give a talking character `mouth_open` and `mouth_neutral`,
   and `mouth_cat` for the expressions that use it. Mouth layers need neither a
   shared box nor a clip mask.
 - `eyelash_happy_left` and `_right` replace the open eyes (eye white, iris,
@@ -261,13 +264,21 @@ defines:
   buttons are built from `expressions`.
 - `oscillators`, `springs`, `twitches`: the moving signals.
 - `head`, `eyes`, `root`: how pointer and walk input become head pose and gaze.
-- `mouth` (optional): lets the character talk. `openParam` and `closedParams`
-  name the mouth params; `talk` gives the timing as [min, max] ranges: seconds
+- `mouth` (optional): the mouth that talking and a tracked face drive; without
+  it neither moves the mouth params. `openParam` and `closedParams` name the
+  mouth params; `talk` gives the timing as [min, max] ranges: seconds
   per `syllable` (one open-close flap), the `gap` between syllables, syllables
   per `phrase`, the `pause` between phrases, and how far each syllable `open`s
-  the mouth (0..1). Talking takes over the open param, and the closed params
-  share the rest (the first one when the expression's mouth is open), so the
-  mouth shuts between syllables whatever the expression.
+  the mouth (0..1). Talking and the face set the open param, and the closed
+  params share the rest (the first one when the expression's mouth is open),
+  so the mouth shuts between syllables whatever the expression. Talking goes
+  over the expression, and a tracked face over both (fully once the face is in
+  view; it fades in and out). `smileParam` (optional, one of `closedParams`
+  and not the only one) is the smiling closed mouth: the face's smile, or the
+  expression's own value of it when larger, is the share of the closed mouth
+  it takes, and the other closed params share the remainder in the
+  expression's proportions. Without it a smile leaves the closed mouth in the
+  expression's proportions.
 - `roles`: what each role does (see [Roles](#roles)). Deformers are `field`
   (displace by a mask), `wave` (travelling ripple) and `hinge` (rotate about
   the pivot, with an optional second joint for elbows and knees).

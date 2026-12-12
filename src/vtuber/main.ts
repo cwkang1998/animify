@@ -103,6 +103,7 @@ async function runOutput(): Promise<void> {
       return;
     }
     stage.setExpression(state.expression);
+    stage.setTalking(state.talking);
     if (!forcedBg) stage.setBackdrop(toBackdrop(state.backdrop));
     stage.setBustFraming({ zoom: state.zoom, offsetY: state.offsetY });
   };
@@ -137,6 +138,8 @@ async function runStudio(): Promise<void> {
 
   const persist = () => saveSettings(settings);
   let expression = stage.expressions[0]?.name ?? 'neutral';
+  // Talking is part of the performance, like the expression, so it is not saved.
+  let talking = false;
 
   // --- Live link ---------------------------------------------------------
   const link = new LiveLink(relayUrl());
@@ -146,6 +149,7 @@ async function runStudio(): Promise<void> {
     backdrop: settings.backdrop,
     zoom: settings.zoom,
     offsetY: settings.offsetY,
+    talking,
   });
   const sendState = () => link.send({ type: 'state', state: state() });
   link.onMessage = (msg) => {
@@ -179,6 +183,19 @@ async function runStudio(): Promise<void> {
     sendState();
   };
   setExpression(expression);
+
+  // --- Talking -----------------------------------------------------------
+  // For streaming without a camera or with the mouth out of view; a tracked mouth wins by its weight.
+  const talkBtn = byId<HTMLButtonElement>('btn-talk');
+  byId('talk-block').hidden = !stage.canTalk;
+  const setTalking = (on: boolean) => {
+    if (!stage.canTalk) return;
+    talking = on;
+    stage.setTalking(on);
+    talkBtn.setAttribute('aria-pressed', String(on));
+    sendState();
+  };
+  talkBtn.addEventListener('click', () => setTalking(!talking));
 
   // --- Background and framing -------------------------------------------
   const bgBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-bg]'));
@@ -416,6 +433,7 @@ async function runStudio(): Promise<void> {
     const n = Number(e.key);
     if (Number.isInteger(n) && n >= 1 && n <= exprBtns.length && n <= 9) setExpression(exprBtns[n - 1].dataset.expr!);
     else if (e.key.toLowerCase() === 'c') calibrate();
+    else if (e.key.toLowerCase() === 't') setTalking(!talking);
   });
 
   // --- Meters and camera overlay, once per display frame ----------------------

@@ -14,6 +14,8 @@ export interface LiveState {
   backdrop: BackdropSetting;
   zoom: number;
   offsetY: number;
+  /** The studio's Talk toggle: her mouth flaps as if talking (a tracked face's mouth still wins). */
+  talking: boolean;
 }
 
 export type LiveMessage =

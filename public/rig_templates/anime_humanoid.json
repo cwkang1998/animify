@@ -342,6 +342,7 @@
    "mouthNeutral",
    "mouthCat"
   ],
+  "smileParam": "mouthCat",
   "talk": {
    "syllable": [
     0.1,

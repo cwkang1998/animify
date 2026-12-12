@@ -173,13 +173,27 @@ export interface RigTemplate {
   };
   root: { y: Linear };
   /**
-   * Lets the character talk. While talking, the open mouth follows `talk` over the
-   * expression's mouth (signals `talk.open` and `talk.active`), and the closed
-   * params share what is left in proportion to the expression's values; when they
-   * are all near 0 (an open-mouth expression) the first one takes it, so a closed
-   * mouth always shows between syllables. All of them must be in `params`.
+   * The mouth that talking and a tracked face drive. Both set how open it is: the
+   * open param takes that, and the closed params share what is left in proportion
+   * to the expression's values; when they are all near 0 (an open-mouth
+   * expression) the first one takes it, so a closed mouth always shows. While
+   * talking, the open mouth follows `talk` (signals `talk.open` and
+   * `talk.active`). Without this section neither moves the mouth params. All of
+   * them must be in `params`.
    */
-  mouth?: { openParam: string; closedParams: string[]; talk: TalkSpec };
+  mouth?: {
+    openParam: string;
+    closedParams: string[];
+    /**
+     * The smiling closed mouth, one of `closedParams`, and not the only one. A
+     * tracked face's smile (0..1) is the fraction of the closed mouth it takes,
+     * or the expression's own value when that is larger; the other closed params
+     * share the rest. Without it the closed params keep the expression's
+     * proportions under a tracked face too.
+     */
+    smileParam?: string;
+    talk: TalkSpec;
+  };
   roles: Record<string, RoleRig>;
 }
 

@@ -38,9 +38,13 @@ in one terminal and `npm run app:dev` in another.
    face and every setting are saved.
 3. **Expressions** on keys `1`–`9`. Your face still drives the head, eyes, brows
    and mouth on top of the expression.
-4. **Background:** green, blue, magenta, any custom colour, transparent, or the scene.
-5. **Framing:** zoom and height of the bust shot that OBS receives.
-6. **Tuning:** smoothing, how far you turn or nod for a full turn, tilt strength,
+4. **Talk** (or `T`) toggles talking: her mouth moves in syllables and phrases,
+   also in OBS, for streaming without a camera or with your mouth out of view.
+   While the camera sees your face, your own mouth wins. The toggle shows only
+   for characters whose rig can talk, and it starts off each session.
+5. **Background:** green, blue, magenta, any custom colour, transparent, or the scene.
+6. **Framing:** zoom and height of the bust shot that OBS receives.
+7. **Tuning:** smoothing, how far you turn or nod for a full turn, tilt strength,
    the blink point (lower it if her eyes close too easily), mouth strength, eye look.
 
 ## Getting it into OBS
@@ -48,8 +52,9 @@ in one terminal and `npm run app:dev` in another.
 **Browser Source (best: real transparency).** Copy the address from the studio's
 OBS section (the desktop app's is `http://127.0.0.1:7420/vtuber.html?view=output&bg=transparent`)
 into a new Browser Source. Set its size to match your canvas (for example
-1080 × 1080 or 1920 × 1080). The source follows the studio live over a local
-WebSocket (`/live`); keep the studio open while streaming. Replace
+1080 × 1080 or 1920 × 1080). The source follows the studio live (face,
+expression, talking, background and framing) over a local WebSocket (`/live`);
+keep the studio open while streaming. Replace
 `bg=transparent` with `bg=green` (or `scene`, or a hex colour such as `bg=00b140`)
 if you prefer, or remove `bg` to follow the studio's choice.
 
@@ -76,7 +81,8 @@ webcam ─► FaceTracker (MediaPipe Face Landmarker: 478 points, 52 blendshapes
 ```
 
 - `src/tracking/` webcam, MediaPipe and the solver.
-- `src/rig/faceDrive.ts` how a FaceDrive moves the rig. The face is also published
+- `src/rig/faceDrive.ts` how a FaceDrive moves the rig. The mouth goes through the
+  rig template's `mouth`, the same mouth talking drives. The face is also published
   as signals (`face.yaw`, `face.mouthOpen`, `face.smile`, ...) that rig templates
   can use for anything else.
 - `src/live/link.ts` and `electron/liveHub.mjs` the live relay.

@@ -65,22 +65,13 @@ export function publishFaceSignals(sig: SignalTable, face: FaceDrive | null | un
 }
 
 /**
- * Lets the face take over the expression parameters it can see. The mouth follows
- * the face (the expression's cat smile still shows when the mouth is closed), and
- * the brows move on top of the expression's own brow pose. Called after the
- * expression parameters have eased for this frame.
+ * Moves the brows on top of the expression's own brow pose, by the face's weight.
+ * Called after the expression parameters have eased for this frame. The mouth
+ * follows the face through the rig template's `mouth`.
  */
-export function applyFaceToParams(sig: SignalTable, face: FaceDrive | null | undefined): void {
+export function applyFaceToBrows(sig: SignalTable, face: FaceDrive | null | undefined): void {
   const w = clamp(face?.weight ?? 0, 0, 1);
   if (!face || w <= 0) return;
-
-  const open = clamp(face.mouthOpen, 0, 1);
-  const smile = clamp(Math.max(face.smile, sig.get('mouthCat')), 0, 1);
-  const closed = 1 - open;
-  sig.set('mouthOpen', lerp(sig.get('mouthOpen'), open, w));
-  sig.set('mouthCat', lerp(sig.get('mouthCat'), closed * smile, w));
-  sig.set('mouthNeutral', lerp(sig.get('mouthNeutral'), closed * (1 - smile), w));
-
   const brow = clamp(face.browRaise, -1, 1) * BROW_TRAVEL * w;
   sig.set('browLeftY', sig.get('browLeftY') + brow);
   sig.set('browRightY', sig.get('browRightY') + brow);

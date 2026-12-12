@@ -3,12 +3,23 @@
 Turns flat character art into a live, interactive 2.5D puppet in the browser.
 Each character is a stack of cut-out layers drawn as deformable meshes in
 Three.js; a rig template says how every layer moves (head turn, gaze, blink,
-breathing, hair and cloth springs, wind, expressions).
+breathing, hair and cloth springs, wind, expressions, talking).
 
-## Run
+For streaming, **Animify Studio** is a desktop app that drives the puppet from
+your webcam and sends it to OBS:
 
 ```bash
 npm install
+npm run app        # builds, then opens the studio
+```
+
+Add `http://127.0.0.1:7420/vtuber.html?view=output&bg=transparent` to OBS as a
+Browser Source. [docs/VTUBER.md](docs/VTUBER.md) covers the studio, OBS setup
+and how it fits together.
+
+## Run in the browser
+
+```bash
 npm run dev        # http://127.0.0.1:5173
 ```
 
@@ -35,6 +46,8 @@ gaze, -1..1), `walk=x` (starting position), `autowalk=1|-1`, `wireframe=1`,
 | `docs/character-format.md` | The character format: package layout, fields, roles, validation |
 | `src/rig/` | The rig engine (schema, signals, deformers, character rig) |
 | `src/stage.ts` | Scene, camera, input, background and particles |
+| `src/tracking/`, `src/vtuber/`, `src/live/` | Face tracking, the studio page and its OBS output, the live relay client |
+| `electron/` | The desktop app: windows, camera permission, local server and relay |
 | `raw_plates/` | Source art the pipeline cuts up |
 | `scripts/` | Asset pipeline and screenshot capture (Python) |
 
