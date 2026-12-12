@@ -91,6 +91,15 @@ const WEIGHT_IN_RATE = 8;
 const WEIGHT_OUT_RATE = 2.5;
 /** An eye counts as open up to this much above its resting blink score. */
 const EYE_OPEN_MARGIN = 0.1;
+/**
+ * Looking down lowers the eyelids and MediaPipe scores it as a blink (on real
+ * footage the two correlate at 0.95). Per degree of head tilt down past a few
+ * degrees, both eye thresholds rise this much, up to the cap, so reading notes
+ * shows lowered lids instead of shut eyes while a real blink still closes them.
+ */
+const LOOK_DOWN_FREE_DEG = 4;
+const LOOK_DOWN_LIFT_PER_DEG = 0.03;
+const LOOK_DOWN_LIFT_MAX = 0.35;
 const GAZE_GAIN = 1.8;
 const BROW_GAIN = 2.6;
 /**
@@ -230,8 +239,10 @@ export class FaceSolver {
     out.roll = this.head.roll.filter((m.roll - c.roll) * flip * s.rollGain, dt);
 
     // Eyes: open at rest, shut at eyeCloseAt, a little wider than rest on eyeWide.
-    const openAt = c.blink + EYE_OPEN_MARGIN;
-    const closeAt = Math.max(s.eyeCloseAt, openAt + 0.12);
+    const downDeg = Math.max(0, -radToDeg(m.pitch - c.pitch) - LOOK_DOWN_FREE_DEG);
+    const lift = Math.min(LOOK_DOWN_LIFT_MAX, downDeg * LOOK_DOWN_LIFT_PER_DEG);
+    const openAt = c.blink + EYE_OPEN_MARGIN + lift;
+    const closeAt = Math.min(0.95, Math.max(s.eyeCloseAt + lift, openAt + 0.12));
     const shut = smoothstep(m.blink, openAt, closeAt);
     const wide = smoothstep(m.wide, 0.15, 0.6) * 0.15;
     out.eyeOpen = clamp(this.features.eye.filter(1 - shut + wide, dt), 0, 1.15);

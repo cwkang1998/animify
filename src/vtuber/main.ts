@@ -4,7 +4,14 @@ import { LiveLink, type LinkStatus, type LiveState } from '../live/link';
 import type { FaceDrive } from '../rig/faceDrive';
 import { Live2DStage } from '../stage';
 import { FaceTracker, type RawFace } from '../tracking/faceTracker';
-import { DEFAULT_TRACKING, FaceSolver, type SolverReadout, type TrackingSettings } from '../tracking/faceSolver';
+import {
+  DEFAULT_TRACKING,
+  FaceSolver,
+  poseFromLandmarks,
+  poseFromMatrix,
+  type SolverReadout,
+  type TrackingSettings,
+} from '../tracking/faceSolver';
 import {
   loadSettings,
   parseBackdrop,
@@ -216,6 +223,10 @@ async function runStudio(): Promise<void> {
 
   const camBox = byId('cam-video').parentElement as HTMLElement;
   const tracker = new FaceTracker(byId<HTMLVideoElement>('cam-video'));
+  // ?debug=1 exposes the tracking pipeline to the console and to automated checks.
+  if (params.get('debug') === '1') {
+    Object.assign(window, { animifyDebug: { tracker, solver, stage, poseFromMatrix, poseFromLandmarks } });
+  }
   const camSelect = byId<HTMLSelectElement>('cam-select');
   const camBtn = byId<HTMLButtonElement>('btn-camera');
   const camStatus = byId('cam-status');
