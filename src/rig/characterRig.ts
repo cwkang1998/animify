@@ -1,0 +1,581 @@
+import * as THREE from 'three';
+import { DeformableLayer } from '../deformableMesh';
+import type { WindSample } from '../physics';
+import { Spring1D } from '../physics';
+import { createClippedIrisMaterial, createDeformableLayerMaterial } from '../shaders';
+import { compileDeformer, type CompiledDeformer } from './deformers';
+import type { CharacterManifest, ExpressionSpec, RigTemplate, RoleRig } from './schema';
+import { CompiledLinear, SignalTable } from './signals';
+
+const { clamp, lerp } = THREE.MathUtils;
+
+const DEFAULT_WORLD_HEIGHT = 1.84;
+const DEFAULT_WIRE_COLOR = 0x88d8ff;
+/** Character layers draw after the background planes. */
+const RENDER_ORDER_BASE = 20;
+/** Manifest z units to world units: layers sit almost coplanar in the normal view. */
+const LAYER_Z_SCALE = 0.14;
+/** In the Layers view the stack fans out evenly over this z range. */
+const EXPLODE_Z_START = -0.28;
+const EXPLODE_Z_SPAN = 1.6;
+
+/** Expression parameters ease toward their targets at this rate (per second). */
+const EXPRESSION_RATE = 9;
+
+const WALK_MAX_SPEED = 0.62;
+const WALK_LIMIT = 0.52;
+const WALK_ACCEL_RATE = 10;
+/** Stride cadence: steps per second at a standstill-to-walk transition, and per unit speed. */
+const STRIDE_RATE = 7.2;
+const STRIDE_RATE_PER_SPEED = 3.5;
+/** At rest the stride phase keeps drifting slowly so the pose settles gently. */
+const STRIDE_IDLE_RATE = 0.4;
+/** Walking speed at which the gait reaches full strength. */
+const FULL_GAIT_SPEED = 0.45;
+const WALK_BOB = 0.036;
+const WALK_SWAY = 0.014;
+
+/** Eye openness can overshoot 1 a little (surprised, sparkle). */
+const MAX_EYE_OPEN = 1.15;
+/** Past this much blink closure the happy (closed-arc) lid fades in... */
+const BLINK_HAPPY_LID_FROM = 0.72;
+/** ...and past this the open lid fades out, so mid-blink shows a closed eye. */
+const BLINK_OPEN_LID_FROM = 0.75;
+const DOUBLE_BLINK_GAP = 0.14;
+
+/**
+ * How far the front of the head travels at full yaw / pitch, as a fraction of the
+ * head's radius. Points nearer the outline travel less, so the face rounds away.
+ */
+const HEAD_TURN = { x: 0.23, y: 0.12 };
+/** The head ellipse defaults to the head_base layer's box, enlarged by this. */
+const HEAD_ELLIPSE_MARGIN = 1.08;
+/** Softens the head surface's rim so layers that cross the outline bend smoothly. */
+const HEAD_RIM_SOFTNESS = 0.1;
+
+/** Twitch strengths are tuned as one 60 fps frame of impulse. */
+const TWITCH_FRAME = 1 / 60;
+
+export interface RigFrameInput {
+  dt: number;
+  time: number;
+  /** Smoothed pointer position, -1..1 on both axes. */
+  pointerX: number;
+  pointerY: number;
+  /** -1 (walk left), 0 or 1 (walk right). */
+  moveInput: number;
+  wind: WindSample;
+  /** 0 = normal layering, 1 = layers fanned out along z. */
+  explodeAmount: number;
+  showWire: boolean;
+  wireOpacity: number;
+}
+
+interface RigLayer {
+  layer: DeformableLayer;
+  /** Head layers follow the head's roll and shift and turn on its surface. */
+  isHead: boolean;
+  /** The layer's pivot at rest, in the rig group's space. */
+  pivotX: number;
+  pivotY: number;
+  /** Per vertex: depth on the head surface plus the role's depthBias (head layers only). */
+  turnDepth: Float32Array | null;
+  rollFactor: number;
+  explodeZ: number;
+  offsetX: CompiledLinear;
+  offsetY: CompiledLinear;
+  offsetZ: CompiledLinear;
+  rotation: CompiledLinear;
+  opacity: CompiledLinear | null;
+  eye: {
+    gaze: number;
+    scale: CompiledLinear | null;
+    shimmer: CompiledLinear;
+    bright: CompiledLinear;
+  } | null;
+  deformers: CompiledDeformer[];
+}
+
+type HeadEllipse = NonNullable<CharacterManifest['headEllipse']>;
+
+/** The head_base layer's box, slightly enlarged, as the surface the head turns on. */
+function headEllipseFromLayer(manifest: CharacterManifest): HeadEllipse {
+  const head = manifest.layers.find((l) => l.role === 'head_base');
+  if (!head) {
+    console.warn('No head_base layer and no headEllipse in the manifest: the head will turn flat.');
+  }
+  const [x0, y0, x1, y1] = head?.bbox ?? [0, 0, manifest.masterWidth, manifest.masterHeight];
+  return {
+    center: [(x0 + x1) / 2, (y0 + y1) / 2],
+    radius: [((x1 - x0) / 2) * HEAD_ELLIPSE_MARGIN, ((y1 - y0) / 2) * HEAD_ELLIPSE_MARGIN],
+  };
+}
+
+/**
+ * Depth of a point on a rounded head, from its position in head radii: 1 at the
+ * centre, falling to about 0.2 at the outline and fading to 0 beyond it. It is
+ * sqrt(1 - r²) with the rim softened, so the warp has no crease at the outline.
+ */
+function headSurfaceDepth(nx: number, ny: number): number {
+  const s = 1 - nx * nx - ny * ny;
+  const softS = (s + Math.sqrt(s * s + HEAD_RIM_SOFTNESS * HEAD_RIM_SOFTNESS)) / 2;
+  return Math.sqrt(softS);
+}
+
+function randomBetween(range: [number, number]): number {
+  return range[0] + Math.random() * (range[1] - range[0]);
+}
+
+/**
+ * Lays a character's overrides over its template. Each section merges by key, and
+ * an overridden entry (a role, an expression, a spring) replaces the template's whole.
+ */
+export function resolveRig(template: RigTemplate, manifest: CharacterManifest): RigTemplate {
+  const over = manifest.rig ?? {};
+  return {
+    ...template,
+    params: { ...template.params, ...over.params },
+    expressions: { ...template.expressions, ...over.expressions },
+    oscillators: { ...template.oscillators, ...over.oscillators },
+    springs: { ...template.springs, ...over.springs },
+    roles: { ...template.roles, ...over.roles },
+  };
+}
+
+/**
+ * One character: its layer meshes plus everything that moves them. What each layer
+ * does comes from the rig template; walking, blinking and the head turn are built in.
+ */
+export class CharacterRig {
+  public readonly group = new THREE.Group();
+  /** The head's rotation pivot at rest, in the rig group's space (add walkX / rootY for world). */
+  public readonly headPivot = new THREE.Vector2();
+  /** Height of the bottom of the drawing (her feet) at rest, in world units. */
+  public groundY = 0;
+  public readonly name: string;
+  public walkX = 0;
+  public rootY = 0;
+
+  private readonly rig: RigTemplate;
+  private readonly signals = new SignalTable();
+  private readonly layers: RigLayer[] = [];
+
+  private readonly paramNames: string[];
+  private readonly paramSlots: number[];
+  private readonly paramState: Float64Array;
+  private readonly paramTarget: Float64Array;
+  private currentExpression: string;
+
+  private readonly oscillators: Array<{ slot: number; speed: number; amp: number; gateSlot: number }> = [];
+  private readonly springs: Array<{
+    slot: number;
+    spring: Spring1D;
+    target: CompiledLinear;
+    impulse: CompiledLinear;
+  }> = [];
+  private readonly twitches: Array<{
+    timer: number;
+    interval: [number, number];
+    slots: number[];
+    strengths: number[];
+  }> = [];
+
+  private readonly headYaw: CompiledLinear;
+  private readonly headPitch: CompiledLinear;
+  private readonly headRoll: CompiledLinear;
+  private readonly headShiftX: CompiledLinear;
+  private readonly headShiftY: CompiledLinear;
+  private readonly gazeX: CompiledLinear;
+  private readonly gazeY: CompiledLinear;
+  private readonly rootYLinear: CompiledLinear;
+  private prevHeadYaw = 0;
+  private prevHeadRoll = 0;
+  /** Head turn travel at full yaw / pitch, in world units. */
+  private turnScaleX = 0;
+  private turnScaleY = 0;
+
+  private walkVel = 0;
+  private walkPhase = 0;
+
+  private blinkTimer: number;
+  private blinkProgress = 0;
+  private isBlinking = false;
+  private pendingDoubleBlink = false;
+
+  constructor(
+    manifest: CharacterManifest,
+    template: RigTemplate,
+    textures: Map<string, THREE.Texture>,
+    opts: { groundOffsetY?: number } = {}
+  ) {
+    this.name = manifest.name;
+    this.rig = resolveRig(template, manifest);
+    const rig = this.rig;
+    const sig = this.signals;
+
+    // Expression parameters are plain signals, registered before anything reads them.
+    this.paramNames = Object.keys(rig.params);
+    this.paramSlots = this.paramNames.map((n) => sig.slot(n));
+    this.paramState = new Float64Array(this.paramNames.length);
+    this.paramTarget = new Float64Array(this.paramNames.length);
+    const expressionNames = Object.keys(rig.expressions);
+    if (expressionNames.length === 0) throw new Error('Rig has no expressions');
+    this.currentExpression = expressionNames[0];
+    this.setExpression(this.currentExpression, true);
+
+    for (const [name, spec] of Object.entries(rig.oscillators)) {
+      this.oscillators.push({
+        slot: sig.slot(`osc.${name}`),
+        speed: spec.speed,
+        amp: spec.amp ?? 1,
+        gateSlot: spec.gate ? sig.slot(spec.gate) : -1,
+      });
+    }
+    for (const [name, spec] of Object.entries(rig.springs)) {
+      this.springs.push({
+        slot: sig.slot(`spring.${name}`),
+        spring: new Spring1D(spec.stiffness, spec.damping),
+        target: new CompiledLinear(sig, spec.target),
+        impulse: new CompiledLinear(sig, spec.impulse),
+      });
+    }
+    for (const spec of rig.twitches ?? []) {
+      if (spec.strengths.length !== spec.signals.length) {
+        throw new Error(`Twitch ${spec.signals.join(', ')}: needs one strength per signal`);
+      }
+      this.twitches.push({
+        timer: spec.first ?? randomBetween(spec.interval),
+        interval: spec.interval,
+        slots: spec.signals.map((n) => sig.slot(n)),
+        strengths: spec.strengths,
+      });
+    }
+
+    this.headYaw = new CompiledLinear(sig, rig.head.yaw);
+    this.headPitch = new CompiledLinear(sig, rig.head.pitch);
+    this.headRoll = new CompiledLinear(sig, rig.head.roll);
+    this.headShiftX = new CompiledLinear(sig, rig.head.shift.x);
+    this.headShiftY = new CompiledLinear(sig, rig.head.shift.y);
+    this.gazeX = new CompiledLinear(sig, rig.eyes.gaze.x);
+    this.gazeY = new CompiledLinear(sig, rig.eyes.gaze.y);
+    this.rootYLinear = new CompiledLinear(sig, rig.root.y);
+    this.blinkTimer = rig.eyes.blink.first;
+
+    this.buildLayers(manifest, textures, opts.groundOffsetY ?? 0);
+  }
+
+  public get expressions(): Array<{ name: string; label: string }> {
+    return Object.entries(this.rig.expressions).map(([name, spec]) => ({ name, label: spec.label }));
+  }
+
+  public setExpression(name: string, instant = false): void {
+    const spec: ExpressionSpec | undefined = this.rig.expressions[name];
+    if (!spec) return;
+    this.currentExpression = name;
+    this.paramNames.forEach((param, i) => {
+      this.paramTarget[i] = spec.params[param] ?? this.rig.params[param];
+    });
+    if (instant) this.paramState.set(this.paramTarget);
+  }
+
+  public setWalkPosition(x: number): void {
+    this.walkX = clamp(x, -WALK_LIMIT, WALK_LIMIT);
+  }
+
+  private buildLayers(manifest: CharacterManifest, textures: Map<string, THREE.Texture>, groundOffsetY: number): void {
+    const mw = manifest.masterWidth;
+    const mh = manifest.masterHeight;
+    const pxToWorld = (manifest.worldHeight ?? DEFAULT_WORLD_HEIGHT) / mh;
+    const worldX = (px: number): number => (px - mw * 0.5) * pxToWorld;
+    const worldY = (py: number): number => (mh * 0.5 - py) * pxToWorld + groundOffsetY;
+
+    this.headPivot.set(worldX(manifest.headPivot[0]), worldY(manifest.headPivot[1]));
+    this.groundY = worldY(mh);
+    const ellipse = manifest.headEllipse ?? headEllipseFromLayer(manifest);
+    const headX = worldX(ellipse.center[0]);
+    const headY = worldY(ellipse.center[1]);
+    const radiusX = ellipse.radius[0] * pxToWorld;
+    const radiusY = ellipse.radius[1] * pxToWorld;
+    this.turnScaleX = HEAD_TURN.x * radiusX;
+    this.turnScaleY = HEAD_TURN.y * radiusY;
+
+    const sorted = [...manifest.layers].sort((a, b) => a.z - b.z);
+    const unknownRoles = new Set<string>();
+
+    sorted.forEach((meta, idx) => {
+      const tex = textures.get(meta.id);
+      if (!tex) throw new Error(`Missing texture for layer "${meta.id}"`);
+
+      const baseRole: RoleRig | undefined = this.rig.roles[meta.role];
+      if (!baseRole) unknownRoles.add(meta.role);
+      const role: RoleRig = { ...baseRole, ...meta.rig };
+
+      let maskTex: THREE.Texture | undefined;
+      if (meta.clipMask) {
+        maskTex = textures.get(meta.clipMask);
+        if (!maskTex) console.warn(`Layer "${meta.id}": clip mask "${meta.clipMask}" not found, drawn unclipped.`);
+      }
+      const material = maskTex ? createClippedIrisMaterial(tex, maskTex) : createDeformableLayerMaterial(tex);
+
+      const [x0, y0, x1, y1] = meta.bbox;
+      const layer = new DeformableLayer({
+        id: meta.id,
+        width: (x1 - x0) * pxToWorld,
+        height: (y1 - y0) * pxToWorld,
+        restX: worldX((x0 + x1) * 0.5),
+        restY: worldY((y0 + y1) * 0.5),
+        restZ: meta.z * LAYER_Z_SCALE,
+        pivotNormX: meta.pivot[0],
+        pivotNormY: meta.pivot[1],
+        segX: meta.grid[0],
+        segY: meta.grid[1],
+        material,
+        wireColor: role.wireColor ? new THREE.Color(role.wireColor).getHex() : DEFAULT_WIRE_COLOR,
+        renderOrder: RENDER_ORDER_BASE + idx,
+      });
+      this.group.add(layer.mesh);
+
+      const isHead = role.attach === 'head';
+      let turnDepth: Float32Array | null = null;
+      if (isHead) {
+        turnDepth = new Float32Array(layer.vertexCount);
+        const bias = role.depthBias ?? 0;
+        for (let i = 0; i < layer.vertexCount; i++) {
+          const nx = (layer.restX + (layer.uNorm[i] - 0.5) * layer.width - headX) / radiusX;
+          const ny = (layer.restY + (0.5 - layer.vNorm[i]) * layer.height - headY) / radiusY;
+          turnDepth[i] = headSurfaceDepth(nx, ny) + bias;
+        }
+      }
+
+      const sig = this.signals;
+      this.layers.push({
+        layer,
+        isHead,
+        pivotX: layer.restX + layer.pivotLocalX,
+        pivotY: layer.restY + layer.pivotLocalY,
+        turnDepth,
+        rollFactor: role.rollFactor ?? 1,
+        explodeZ: EXPLODE_Z_START + (idx / Math.max(sorted.length - 1, 1)) * EXPLODE_Z_SPAN,
+        offsetX: new CompiledLinear(sig, role.offset?.x),
+        offsetY: new CompiledLinear(sig, role.offset?.y),
+        offsetZ: new CompiledLinear(sig, role.offset?.z),
+        rotation: new CompiledLinear(sig, role.rotation),
+        opacity: role.opacity ? new CompiledLinear(sig, role.opacity) : null,
+        eye:
+          role.eye && maskTex
+            ? {
+                gaze: role.eye.gaze ?? 1,
+                scale: role.eye.scale ? new CompiledLinear(sig, role.eye.scale) : null,
+                shimmer: new CompiledLinear(sig, role.eye.shimmer),
+                bright: new CompiledLinear(sig, role.eye.bright),
+              }
+            : null,
+        deformers: (role.deformers ?? []).map((spec) => compileDeformer(spec, layer, sig)),
+      });
+    });
+
+    if (unknownRoles.size > 0) {
+      console.warn(`Rig template has no role for: ${[...unknownRoles].join(', ')}. Those layers are drawn static.`);
+    }
+  }
+
+  /** Advances every signal by one frame, then poses the layers from them. */
+  public step(input: RigFrameInput): void {
+    this.stepSignals(input);
+    this.poseLayers(input);
+  }
+
+  private stepSignals(input: RigFrameInput): void {
+    const { dt, time } = input;
+    const sig = this.signals;
+    const rig = this.rig;
+
+    sig.set('pointer.x', input.pointerX);
+    sig.set('pointer.y', input.pointerY);
+    sig.set('wind.force', input.wind.force);
+    sig.set('wind.turbulence', input.wind.turbulence);
+    sig.set('wind.gust', input.wind.gust);
+
+    // Expression parameters ease toward the selected expression.
+    const exprRate = 1 - Math.exp(-EXPRESSION_RATE * dt);
+    for (let i = 0; i < this.paramState.length; i++) {
+      this.paramState[i] = lerp(this.paramState[i], this.paramTarget[i], exprRate);
+      sig.values[this.paramSlots[i]] = this.paramState[i];
+    }
+
+    this.stepWalk(dt, input.moveInput);
+    this.stepEyes(this.stepBlink(dt));
+
+    // A twitch fires one of its signals for a single frame, as an impulse.
+    for (const tw of this.twitches) {
+      for (const slot of tw.slots) sig.values[slot] = 0;
+      tw.timer -= dt;
+      if (tw.timer <= 0) {
+        const pick = Math.floor(Math.random() * tw.slots.length);
+        sig.values[tw.slots[pick]] = (tw.strengths[pick] * TWITCH_FRAME) / Math.max(dt, 1e-3);
+        tw.timer = randomBetween(tw.interval);
+      }
+    }
+
+    for (const osc of this.oscillators) {
+      const gate = osc.gateSlot >= 0 ? sig.values[osc.gateSlot] : 1;
+      sig.values[osc.slot] = Math.sin(time * osc.speed) * osc.amp * gate;
+    }
+
+    // Head pose, and its velocity (which kicks hair and ear springs).
+    const headYaw = clamp(this.headYaw.eval(), -1, 1);
+    const headPitch = clamp(this.headPitch.eval(), -1, 1);
+    const headRoll = clamp(this.headRoll.eval(), -rig.head.rollLimit, rig.head.rollLimit);
+    const velDt = Math.max(dt, 1e-3);
+    sig.set('head.yaw', headYaw);
+    sig.set('head.pitch', headPitch);
+    sig.set('head.roll', headRoll);
+    sig.set('head.yawVel', (headYaw - this.prevHeadYaw) / velDt);
+    sig.set('head.rollVel', (headRoll - this.prevHeadRoll) / velDt);
+    this.prevHeadYaw = headYaw;
+    this.prevHeadRoll = headRoll;
+
+    for (const s of this.springs) {
+      sig.values[s.slot] = s.spring.step(s.target.eval(), dt, s.impulse.eval());
+    }
+
+    this.rootY = this.rootYLinear.eval();
+    this.group.position.set(this.walkX, this.rootY, 0);
+  }
+
+  private stepWalk(dt: number, moveInput: number): void {
+    const sig = this.signals;
+    this.walkVel = lerp(this.walkVel, moveInput * WALK_MAX_SPEED, 1 - Math.exp(-WALK_ACCEL_RATE * dt));
+    this.walkX = clamp(this.walkX + this.walkVel * dt, -WALK_LIMIT, WALK_LIMIT);
+    const speed = Math.abs(this.walkVel);
+    this.walkPhase += dt * (speed > 0.02 ? STRIDE_RATE + speed * STRIDE_RATE_PER_SPEED : STRIDE_IDLE_RATE);
+    const activity = clamp(speed / FULL_GAIT_SPEED, 0, 1);
+    const stride = Math.sin(this.walkPhase);
+    sig.set('walk.vel', this.walkVel);
+    sig.set('walk.activity', activity);
+    sig.set('walk.bob', Math.abs(stride) * WALK_BOB * activity);
+    sig.set('walk.sway', stride * WALK_SWAY * activity);
+    sig.set('walk.stride', stride * activity);
+  }
+
+  /** Returns how closed the eyes are from blinking alone, 0..1. */
+  private stepBlink(dt: number): number {
+    const blink = this.rig.eyes.blink;
+    this.blinkTimer -= dt;
+    if (this.blinkTimer <= 0 && !this.isBlinking) {
+      this.isBlinking = true;
+      this.blinkProgress = 0;
+      this.pendingDoubleBlink = Math.random() < blink.doubleChance;
+    }
+    if (!this.isBlinking) return 0;
+
+    this.blinkProgress += dt / blink.duration;
+    if (this.blinkProgress >= 1) {
+      this.isBlinking = false;
+      this.blinkProgress = 0;
+      this.blinkTimer = this.pendingDoubleBlink ? DOUBLE_BLINK_GAP : randomBetween(blink.interval);
+      this.pendingDoubleBlink = false;
+      return 0;
+    }
+    const close = Math.sin(this.blinkProgress * Math.PI);
+    return close * close;
+  }
+
+  /**
+   * Eye signals: openness combines the expression with the blink, and the happy
+   * (closed-arc) lid takes over from the open lid for the expression and for the
+   * deepest part of a blink.
+   */
+  private stepEyes(blinkClose: number): void {
+    const sig = this.signals;
+    const eyes = this.rig.eyes;
+    const happy = sig.get(eyes.happyParam);
+    const happyFromBlink = Math.max(0, (blinkClose - BLINK_HAPPY_LID_FROM) / (1 - BLINK_HAPPY_LID_FROM));
+    const openFadeFromBlink = Math.max(0, (blinkClose - BLINK_OPEN_LID_FROM) / (1 - BLINK_OPEN_LID_FROM));
+    sig.set('eye.open', clamp(sig.get(eyes.openParam) * (1 - blinkClose), 0, MAX_EYE_OPEN));
+    sig.set('eye.blink', blinkClose);
+    sig.set('eye.happyLid', clamp(Math.max(happy, happyFromBlink), 0, 1));
+    sig.set('eye.openLid', clamp(1 - happy * MAX_EYE_OPEN - openFadeFromBlink, 0, 1));
+  }
+
+  /**
+   * Places every layer. Head layers ride the head: their pivot turns rigidly about
+   * the head pivot by the full roll, the mesh itself rotates by roll x rollFactor
+   * about that pivot, and the yaw / pitch turn is a per-vertex warp on the head's
+   * rounded surface.
+   */
+  private poseLayers(input: RigFrameInput): void {
+    const sig = this.signals;
+    const rig = this.rig;
+
+    const [gazeLimitX, gazeLimitY] = rig.eyes.gaze.limit;
+    const gazeX = clamp(this.gazeX.eval(), -gazeLimitX, gazeLimitX);
+    const gazeY = clamp(this.gazeY.eval(), -gazeLimitY, gazeLimitY);
+    const eyeOpen = sig.get('eye.open');
+
+    const headRoll = sig.get('head.roll');
+    const rollCos = Math.cos(headRoll);
+    const rollSin = Math.sin(headRoll);
+    const turnX = sig.get('head.yaw') * this.turnScaleX;
+    const turnY = sig.get('head.pitch') * this.turnScaleY;
+    const hx = this.headPivot.x;
+    const hy = this.headPivot.y;
+    const headShiftX = this.headShiftX.eval();
+    const headShiftY = this.headShiftY.eval();
+
+    for (const rl of this.layers) {
+      const layer = rl.layer;
+      layer.setWireframeVisible(input.showWire, input.wireOpacity);
+
+      // Where the pivot goes, and how the mesh turns about it.
+      let pivotX = rl.pivotX;
+      let pivotY = rl.pivotY;
+      let angle = rl.rotation.eval();
+      if (rl.isHead) {
+        const relX = pivotX - hx;
+        const relY = pivotY - hy;
+        pivotX = hx + relX * rollCos - relY * rollSin + headShiftX;
+        pivotY = hy + relX * rollSin + relY * rollCos + headShiftY;
+        angle += headRoll * rl.rollFactor;
+      }
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const px = layer.pivotLocalX;
+      const py = layer.pivotLocalY;
+      layer.mesh.position.set(
+        pivotX - (px * cos - py * sin) + rl.offsetX.eval(),
+        pivotY - (px * sin + py * cos) + rl.offsetY.eval(),
+        lerp(layer.restZ, rl.explodeZ, input.explodeAmount) + rl.offsetZ.eval()
+      );
+      layer.mesh.rotation.z = angle;
+
+      if (rl.opacity) layer.setOpacity(clamp(rl.opacity.eval(), 0, 1));
+
+      if (rl.eye) {
+        const u = layer.material.uniforms;
+        u.uGazeOffset.value.set(gazeX * rl.eye.gaze, gazeY * rl.eye.gaze);
+        u.uOpenness.value = eyeOpen;
+        u.uBrightBoost.value = rl.eye.bright.eval();
+        u.uScale.value = (rl.eye.scale?.eval() ?? 1) * (1 + rl.eye.shimmer.eval());
+      }
+
+      const turnDepth = rl.turnDepth;
+      if (rl.deformers.length === 0 && !turnDepth) continue;
+      const deformers = rl.deformers;
+      for (const d of deformers) d.prepare(input.time);
+      // The turn is in the head's frame (rolled with it); deform() works in the
+      // mesh's own frame, which is rotated by `angle`.
+      const toMesh = headRoll - angle;
+      const localTurnX = turnX * Math.cos(toMesh) - turnY * Math.sin(toMesh);
+      const localTurnY = turnX * Math.sin(toMesh) + turnY * Math.cos(toMesh);
+      layer.deform((ctx, out) => {
+        for (let i = 0; i < deformers.length; i++) deformers[i].apply(ctx, out);
+        if (turnDepth) {
+          const depth = turnDepth[ctx.index];
+          out.dx += localTurnX * depth;
+          out.dy += localTurnY * depth;
+        }
+      });
+    }
+  }
+}

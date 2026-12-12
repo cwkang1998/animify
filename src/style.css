@@ -1,0 +1,293 @@
+/*
+ * The art is the page. Controls are frosted animation-cel strips with line-art ink
+ * for text and the character's ribbon red for whatever is switched on.
+ */
+:root {
+  --ink: #2f1f1c;
+  --ink-soft: rgba(47, 31, 28, 0.62);
+  --cel: rgba(253, 249, 244, 0.8);
+  --cel-solid: #fdf9f4;
+  --ribbon: #b3262f;
+  --gold: #e0b45c;
+  --edge: rgba(47, 31, 28, 0.14);
+  --font: 'Zen Maru Gothic', ui-rounded, 'Hiragino Maru Gothic ProN', 'Arial Rounded MT Bold', system-ui, sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #1c1a22;
+  font-family: var(--font);
+  font-weight: 500;
+  color: var(--ink);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+#stage-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.orbiting #stage-canvas {
+  cursor: grab;
+}
+
+.orbiting #stage-canvas:active {
+  cursor: grabbing;
+}
+
+.hud {
+  position: fixed;
+  z-index: 20;
+  transition: opacity 0.3s ease;
+}
+
+.hud-hidden .hud {
+  visibility: hidden;
+}
+
+/* Character name: lettered straight onto the picture, like a title card. */
+.nameplate {
+  top: max(18px, env(safe-area-inset-top));
+  left: max(22px, env(safe-area-inset-left));
+  font-size: clamp(26px, 3.4vw, 40px);
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  color: var(--cel-solid);
+  -webkit-text-stroke: 7px var(--ink);
+  paint-order: stroke fill;
+  pointer-events: none;
+}
+
+/* Frosted cel panels: the control strips and the walk buttons. */
+.strip,
+.walk {
+  background: var(--cel);
+  backdrop-filter: blur(16px) saturate(1.3);
+  -webkit-backdrop-filter: blur(16px) saturate(1.3);
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  box-shadow: 0 6px 22px rgba(47, 31, 28, 0.22);
+}
+
+.strip {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+}
+
+.views {
+  top: max(16px, env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
+}
+
+.rule {
+  width: 1px;
+  height: 18px;
+  margin: 0 5px;
+  background: var(--edge);
+}
+
+.chip {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 9px 14px;
+  border-radius: 999px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.chip.quiet {
+  font-weight: 500;
+  color: var(--ink-soft);
+}
+
+.chip:hover {
+  background: rgba(47, 31, 28, 0.08);
+  color: var(--ink);
+}
+
+.chip[aria-pressed='true'] {
+  background: var(--ribbon);
+  color: var(--cel-solid);
+}
+
+.chip:focus-visible,
+.walk:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.dock {
+  left: 0;
+  right: 0;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  pointer-events: none;
+}
+
+.dock-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  pointer-events: auto;
+}
+
+.expressions {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.expressions::-webkit-scrollbar {
+  display: none;
+}
+
+.expressions .chip {
+  font-size: 15px;
+  padding: 11px 18px;
+}
+
+.hint {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--cel-solid);
+  -webkit-text-stroke: 4px var(--ink);
+  paint-order: stroke fill;
+  text-align: center;
+  transition: opacity 0.6s ease;
+}
+
+.hint.gone {
+  opacity: 0;
+}
+
+/* Walk buttons stand in for the A and D keys where there is no keyboard. */
+.walk {
+  display: none;
+  flex: none;
+  width: 46px;
+  height: 46px;
+  color: var(--ink);
+  font-size: 15px;
+  touch-action: none;
+}
+
+.walk:active {
+  background: var(--ribbon);
+  color: var(--cel-solid);
+}
+
+@media (pointer: coarse) {
+  .walk {
+    display: block;
+  }
+}
+
+.loading {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  background: var(--cel-solid);
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+  transition: opacity 0.5s ease;
+}
+
+.loading.done {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.5s ease, visibility 0s 0.5s;
+}
+
+.loading-bar {
+  width: min(220px, 60vw);
+  height: 4px;
+  border-radius: 2px;
+  background: var(--edge);
+  overflow: hidden;
+}
+
+.loading-bar span {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--ribbon);
+  transition: width 0.2s ease;
+}
+
+.loading.failed {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.loading.failed .loading-bar {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  /* No room beside the name: the view strip moves under it. */
+  .views {
+    top: calc(max(18px, env(safe-area-inset-top)) + 42px);
+    right: auto;
+    left: max(12px, env(safe-area-inset-left));
+  }
+
+  .views .rule {
+    display: none;
+  }
+
+  .chip {
+    padding: 9px 10px;
+  }
+
+  .nameplate {
+    -webkit-text-stroke-width: 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud,
+  .chip,
+  .hint,
+  .loading,
+  .loading-bar span {
+    transition: none;
+  }
+}

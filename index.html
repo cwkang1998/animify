@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Animify</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="stage-canvas" aria-label="Animated character stage"></canvas>
+
+      <h1 class="hud nameplate" id="character-name"></h1>
+
+      <nav class="hud strip views" aria-label="View">
+        <button class="chip" data-preset="stage" aria-pressed="true">Stage</button>
+        <button class="chip" data-preset="closeup" aria-pressed="false">Closeup</button>
+        <button class="chip" data-preset="exploded" aria-pressed="false" title="Fan the layers out and drag to orbit">Layers</button>
+        <span class="rule" aria-hidden="true"></span>
+        <button class="chip quiet" id="btn-wireframe" aria-pressed="false" title="Show the mesh each layer is drawn on">Mesh</button>
+        <button class="chip quiet" id="btn-gust" title="Send a gust of wind through the scene">Gust</button>
+      </nav>
+
+      <div class="hud dock">
+        <p class="hint" id="hint">Move the pointer and she follows. Hold A or D to walk.</p>
+        <div class="dock-row">
+          <button class="walk" id="walk-left" aria-label="Walk left">&#9664;</button>
+          <div class="strip expressions" id="expr-row" role="group" aria-label="Expression"></div>
+          <button class="walk" id="walk-right" aria-label="Walk right">&#9654;</button>
+        </div>
+      </div>
+
+      <div class="loading" id="loading-overlay" role="status" aria-busy="true">
+        <p id="loading-text">Loading</p>
+        <div class="loading-bar"><span id="loading-bar"></span></div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

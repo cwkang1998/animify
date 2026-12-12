@@ -1,0 +1,88 @@
+{
+ "version": 2,
+ "name": "Sakura Street",
+ "width": 1248,
+ "height": 832,
+ "refZ": -2.4,
+ "groundOffsetY": -0.02,
+ "particles": {
+  "kind": "petals",
+  "count": 26,
+  "colors": [
+   "#ffdce6",
+   "#ffbfd3",
+   "#ffbfd3"
+  ]
+ },
+ "planes": [
+  {
+   "id": "bg_01_sky",
+   "label": "Far Sky & Horizon",
+   "file": "planes/bg_01_sky.png",
+   "z": -5.0,
+   "sway": 0.0,
+   "grid": [
+    16,
+    16
+   ]
+  },
+  {
+   "id": "bg_02_far_buildings",
+   "label": "Distant Hillside Town",
+   "file": "planes/bg_02_far_buildings.png",
+   "z": -3.8,
+   "sway": 0.0,
+   "grid": [
+    16,
+    16
+   ]
+  },
+  {
+   "id": "bg_03_mid_street",
+   "label": "Midground Cafe & Street",
+   "file": "planes/bg_03_mid_street.png",
+   "z": -2.4,
+   "sway": 0.0,
+   "grid": [
+    20,
+    16
+   ]
+  },
+  {
+   "id": "bg_04_street_props",
+   "label": "Lamp, Chalkboard & Bench",
+   "file": "planes/bg_04_street_props.png",
+   "z": -1.55,
+   "sway": 0.08,
+   "swayMask": "edges",
+   "grid": [
+    18,
+    16
+   ]
+  },
+  {
+   "id": "bg_05_tree_canopy",
+   "label": "Sakura Tree Canopy",
+   "file": "planes/bg_05_tree_canopy.png",
+   "z": -0.95,
+   "sway": 0.55,
+   "swayMask": "top",
+   "grid": [
+    22,
+    16
+   ]
+  },
+  {
+   "id": "bg_06_foreground_frame",
+   "label": "Foreground Blossoms",
+   "file": "planes/bg_06_foreground_frame.png",
+   "z": -0.45,
+   "sway": 0.85,
+   "swayMask": "edges",
+   "grid": [
+    16,
+    16
+   ]
+  }
+ ]
+}
