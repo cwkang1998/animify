@@ -110,8 +110,8 @@ async function launch(userData: string, port: number): Promise<Animify> {
 }
 
 /**
- * `launchApp` starts the app with this test's profile and port (call it again to
- * relaunch on the same settings: they are saved per origin, port included);
+ * `launchApp` starts the app with this test's profile on a fresh port (call it
+ * again to relaunch on the same settings, which must not depend on the port);
  * `animify` is one launched app. Every window is screenshotted into the report
  * when the test fails, and every app is closed afterwards.
  */
@@ -123,9 +123,8 @@ export const test = base.extend<{ userData: string; launchApp: () => Promise<Ani
   },
   launchApp: async ({ userData }, use, testInfo) => {
     const apps: Animify[] = [];
-    const port = await freePort();
     await use(async () => {
-      const a = await launch(userData, port);
+      const a = await launch(userData, await freePort());
       apps.push(a);
       return a;
     });

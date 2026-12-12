@@ -13,4 +13,6 @@ contextBridge.exposeInMainWorld('animify', {
   relayUrl: arg('relay'),
   outputUrl: arg('output'),
   openOutputWindow: (opts) => ipcRenderer.send('animify:open-output', opts),
+  loadSettings: () => ipcRenderer.sendSync('animify:settings-load'),
+  saveSettings: (json) => ipcRenderer.send('animify:settings-save', json),
 });

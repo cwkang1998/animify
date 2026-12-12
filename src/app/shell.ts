@@ -25,6 +25,9 @@ export interface AnimifyBridge {
   /** http:// address OBS should load. */
   outputUrl: string;
   openOutputWindow(opts: { backdrop: BackdropSetting; alwaysOnTop: boolean }): void;
+  /** The saved settings JSON from the app's profile, or null. */
+  loadSettings(): string | null;
+  saveSettings(json: string): void;
 }
 
 declare global {

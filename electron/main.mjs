@@ -2,7 +2,7 @@
 // frameless output window for Window Capture, and a local server that OBS Browser
 // Sources load (with a transparent background) to show the character live.
 import { app, BrowserWindow, dialog, ipcMain, session, shell, systemPreferences } from 'electron';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from './server.mjs';
@@ -141,6 +141,20 @@ async function main() {
     app.quit();
     return;
   }
+
+  // Settings live in the profile, not in localStorage, whose origin changes with the port.
+  const settingsFile = path.join(app.getPath('userData'), 'settings.json');
+  ipcMain.on('animify:settings-load', (e) => {
+    try {
+      e.returnValue = readFileSync(settingsFile, 'utf8');
+    } catch {
+      e.returnValue = null;
+    }
+  });
+  ipcMain.on('animify:settings-save', (e, json) => {
+    if (e.sender !== mainWindow?.webContents || typeof json !== 'string') return;
+    writeFileSync(settingsFile, json);
+  });
 
   ipcMain.on('animify:open-output', (e, opts) => {
     if (e.sender !== mainWindow?.webContents) return;

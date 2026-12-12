@@ -52,7 +52,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
 
 export function loadSettings(): StudioSettings {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = window.animify ? window.animify.loadSettings() : localStorage.getItem(STORAGE_KEY);
     if (!raw) return structuredClone(DEFAULT_SETTINGS);
     const saved = JSON.parse(raw) as Partial<StudioSettings>;
     return {
@@ -70,7 +70,9 @@ export function loadSettings(): StudioSettings {
 
 export function saveSettings(settings: StudioSettings): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    const json = JSON.stringify(settings);
+    if (window.animify) window.animify.saveSettings(json);
+    else localStorage.setItem(STORAGE_KEY, json);
   } catch {
     // Storage full or disabled: settings just do not persist.
   }
