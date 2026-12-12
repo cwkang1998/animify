@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Animify Studio</title>
+    <link rel="icon" href="data:," />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <div id="studio">
+      <main class="monitor" id="monitor">
+        <canvas id="stage-canvas" aria-label="Live character"></canvas>
+        <p class="badge" id="face-badge" data-state="off">Camera off</p>
+      </main>
+
+      <aside class="panel" id="panel" aria-label="Studio controls">
+        <header class="panel-head">
+          <h1 id="character-name">Studio</h1>
+          <p class="sub">Face tracking studio</p>
+        </header>
+
+        <section class="block" aria-labelledby="cam-title">
+          <h2 id="cam-title">Camera</h2>
+          <div class="cam">
+            <video id="cam-video" muted playsinline></video>
+            <canvas id="cam-overlay" aria-hidden="true"></canvas>
+            <p class="cam-empty" id="cam-empty">Your camera stays on this computer. Nothing is uploaded.</p>
+          </div>
+          <div class="row">
+            <select id="cam-select" aria-label="Camera"></select>
+            <button class="btn primary" id="btn-camera">Start camera</button>
+          </div>
+          <p class="status" id="cam-status" role="status"></p>
+        </section>
+
+        <section class="block" aria-labelledby="cal-title">
+          <h2 id="cal-title">Calibrate</h2>
+          <p class="help">Sit how you will stream, look straight at the camera with a relaxed face, then press Calibrate (or C).</p>
+          <div class="row">
+            <button class="btn" id="btn-calibrate" disabled>Calibrate</button>
+            <label class="check"><input type="checkbox" id="chk-mirror" /> Mirror me</label>
+          </div>
+          <dl class="meters" id="meters"></dl>
+        </section>
+
+        <section class="block" aria-labelledby="expr-title">
+          <h2 id="expr-title">Expression <kbd>1</kbd>–<kbd>9</kbd></h2>
+          <div class="chips" id="expr-row" role="group" aria-labelledby="expr-title"></div>
+        </section>
+
+        <section class="block" aria-labelledby="bg-title">
+          <h2 id="bg-title">Background</h2>
+          <div class="chips" id="bg-row" role="group" aria-labelledby="bg-title">
+            <button class="chip swatch" data-bg="green" style="--sw: #00b140">Green</button>
+            <button class="chip swatch" data-bg="blue" style="--sw: #0047bb">Blue</button>
+            <button class="chip swatch" data-bg="magenta" style="--sw: #ff00ff">Magenta</button>
+            <button class="chip swatch checker" data-bg="transparent">Transparent</button>
+            <button class="chip" data-bg="scene">Scene</button>
+            <label class="chip swatch custom" title="Any colour">
+              <input type="color" id="bg-color" aria-label="Custom background colour" />Custom
+            </label>
+          </div>
+        </section>
+
+        <section class="block" aria-labelledby="frame-title">
+          <h2 id="frame-title">Framing</h2>
+          <label class="slider"><span>Zoom</span><input type="range" id="rng-zoom" min="0.45" max="2.4" step="0.01" /></label>
+          <label class="slider"><span>Height</span><input type="range" id="rng-offset" min="-1" max="1" step="0.01" /></label>
+        </section>
+
+        <details class="block" id="tuning">
+          <summary><h2>Tuning</h2></summary>
+          <label class="slider"><span>Smoothing</span><input type="range" id="rng-smoothing" min="0" max="1" step="0.01" /></label>
+          <label class="slider" title="Degrees of head turn for a full turn"><span>Turn range</span><input type="range" id="rng-yaw" min="12" max="60" step="1" /></label>
+          <label class="slider" title="Degrees of nod for a full nod"><span>Nod range</span><input type="range" id="rng-pitch" min="8" max="45" step="1" /></label>
+          <label class="slider"><span>Tilt</span><input type="range" id="rng-roll" min="0" max="2" step="0.01" /></label>
+          <label class="slider" title="Lower if her eyes close too easily"><span>Blink at</span><input type="range" id="rng-eye" min="0.25" max="0.9" step="0.01" /></label>
+          <label class="slider"><span>Mouth</span><input type="range" id="rng-mouth" min="0.3" max="3" step="0.01" /></label>
+          <label class="slider"><span>Eye look</span><input type="range" id="rng-gaze" min="0" max="2" step="0.01" /></label>
+          <button class="btn quiet" id="btn-reset-tuning">Reset tuning</button>
+        </details>
+
+        <section class="block" aria-labelledby="obs-title">
+          <h2 id="obs-title">OBS</h2>
+          <p class="help">Add a <b>Browser Source</b> with this address. It follows the studio live, with a transparent background.</p>
+          <div class="row">
+            <input class="url" id="obs-url" readonly aria-label="OBS Browser Source address" />
+            <button class="btn" id="btn-copy">Copy</button>
+          </div>
+          <p class="status" id="link-status"></p>
+          <div class="row electron-only">
+            <button class="btn" id="btn-output">Open output window</button>
+            <label class="check"><input type="checkbox" id="chk-ontop" /> Keep on top</label>
+          </div>
+          <p class="help electron-only">For a Window Capture plus Chroma Key filter instead. The window uses the background chosen above.</p>
+        </section>
+      </aside>
+    </div>
+
+    <div class="loading" id="loading-overlay" role="status" aria-busy="true">
+      <p id="loading-text">Loading</p>
+      <div class="loading-bar"><span id="loading-bar"></span></div>
+    </div>
+    <script type="module" src="/src/vtuber/main.ts"></script>
+  </body>
+</html>

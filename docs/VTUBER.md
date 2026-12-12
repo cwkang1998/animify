@@ -1,0 +1,105 @@
+# Animify Studio: face-tracked VTuber mode
+
+Your webcam drives the layered character like a Live2D model: head turn, nod and
+tilt, blinks, mouth, smile, brows and eye direction. The studio runs in the
+browser or as a desktop app (Electron), and sends the character to OBS with a
+transparent or chroma-key background.
+
+## Run it
+
+Desktop app (recommended for streaming):
+
+```bash
+npm install
+npm run app
+```
+
+Browser only, with hot reload:
+
+```bash
+npm run dev
+```
+
+then open http://127.0.0.1:5173/vtuber.html.
+
+Desktop app against the dev server (hot reload inside the app): run `npm run dev`
+in one terminal and `npm run app:dev` in another.
+
+`?character=<id>` picks a character from `public/characters/`.
+
+## In the studio
+
+1. **Start camera.** Everything runs on your machine; no video leaves it.
+2. **Calibrate.** Sit how you will stream, look at the camera with a relaxed face,
+   press Calibrate (or `C`). The calibration and every setting are saved.
+3. **Expressions** on keys `1`–`9`. Your face still drives the head, eyes, brows
+   and mouth on top of the expression.
+4. **Background:** green, blue, magenta, any custom colour, transparent, or the scene.
+5. **Framing:** zoom and height of the bust shot that OBS receives.
+6. **Tuning:** smoothing, how far you turn or nod for a full turn, tilt strength,
+   the blink point (lower it if her eyes close too easily), mouth strength, eye look.
+
+## Getting it into OBS
+
+**Browser Source (best: real transparency).** Copy the address from the studio's
+OBS section (the desktop app's is `http://127.0.0.1:7420/vtuber.html?view=output&bg=transparent`)
+into a new Browser Source. Set its size to match your canvas (for example
+1080 × 1080 or 1920 × 1080). The source follows the studio live over a local
+WebSocket (`/live`); keep the studio open while streaming. Replace
+`bg=transparent` with `bg=green` (or `scene`, or a hex colour such as `bg=00b140`)
+if you prefer, or remove `bg` to follow the studio's choice.
+
+**Window Capture + Chroma Key.** In the desktop app, choose a chroma background and
+press *Open output window*. It is frameless (drag it anywhere, `Esc` closes it).
+Capture it in OBS and add a Chroma Key filter. Picking *Transparent* first makes a
+transparent window, but OBS window capture on macOS does not reliably keep alpha,
+so prefer the Browser Source for transparency.
+
+**Zoom, Meet, Discord:** turn on OBS's *Start Virtual Camera* and pick
+"OBS Virtual Camera" in the call app.
+
+The relay only accepts pages from this machine (localhost) and clients without an
+Origin (OBS), so other websites cannot read the face stream. The app's server
+listens on 127.0.0.1 only. Set `ANIMIFY_PORT` to use another port than 7420.
+
+## How it fits together
+
+```
+webcam ─► FaceTracker (MediaPipe Face Landmarker: 478 points, 52 blendshapes, head matrix)
+       ─► FaceSolver (calibration, ranges, mirroring, One Euro smoothing) ─► FaceDrive
+       ─► Live2DStage.setFaceDrive ─► CharacterRig (head yaw/pitch/roll, blink, gaze, brows, mouth)
+       └► LiveLink ─► BroadcastChannel (same-app windows) + WebSocket /live (OBS Browser Sources)
+```
+
+- `src/tracking/` webcam, MediaPipe and the solver.
+- `src/rig/faceDrive.ts` how a FaceDrive moves the rig. The face is also published
+  as signals (`face.yaw`, `face.mouthOpen`, `face.smile`, ...) that rig templates
+  can use for anything else.
+- `src/live/link.ts` and `electron/liveHub.mjs` the live relay.
+- `src/vtuber/` the studio page (`vtuber.html`) and its output view (`?view=output`).
+- `electron/` the desktop app: windows, camera permission and the local server.
+
+MediaPipe's model (`public/models/face_landmarker.task`, Apache 2.0) is committed;
+its WebAssembly is copied from `node_modules` into `public/mediapipe/` on each
+`vite` start or build.
+
+## Roadmap
+
+1. **Face tracking drives the puppet** (done): MediaPipe in the page, calibration,
+   smoothing, mirroring, tuning sliders, saved settings, chroma/transparent backgrounds,
+   bust framing.
+2. **Desktop app and OBS output** (done): Electron studio, OBS Browser Source over a
+   local relay with true transparency, frameless output window for Window Capture.
+3. **More expressive face:** separate left and right eyes (winks), vowel mouth
+   shapes (A I U E O) from the mouth blendshapes, microphone lip sync as a fallback
+   when the mouth is hidden, body sway and lean from head position, eyes that
+   follow the camera when you look at it.
+4. **Performance controls:** expression hotkeys that work while OBS has focus
+   (global shortcuts), toggles such as blush or tears, auto-idle when you leave,
+   per-character tuning presets, a character picker that lists everything the
+   layered-art importer produced.
+5. **Packaging:** a signed macOS app (electron-builder) with its own camera
+   permission text, auto-start of the relay, and an app icon.
+6. **Optional:** a native virtual camera is a large job on macOS (a CoreMediaIO
+   system extension); OBS's Virtual Camera already covers video calls, so this
+   stays last.

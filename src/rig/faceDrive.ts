@@ -1,0 +1,99 @@
+import * as THREE from 'three';
+import type { SignalTable } from './signals';
+
+const { clamp, lerp } = THREE.MathUtils;
+
+/**
+ * A live performer's face, already calibrated and smoothed, in the puppet's own
+ * terms. Directions are as the viewer sees the puppet: +x is screen right, +y up.
+ */
+export interface FaceDrive {
+  /** How much the face drives the puppet: 0 = not at all (idle animation), 1 = fully. */
+  weight: number;
+  /** Head turn, -1..1 (1 = a full turn toward screen right). */
+  yaw: number;
+  /** Head nod, -1..1 (1 = looking fully up). */
+  pitch: number;
+  /** Head tilt in radians, counter-clockwise on screen. */
+  roll: number;
+  /** 0 = closed, 1 = relaxed open, a little above 1 = wide. */
+  eyeOpen: number;
+  /** 0..1 */
+  mouthOpen: number;
+  /** 0..1 */
+  smile: number;
+  /** -1 (frown) .. 1 (raised). */
+  browRaise: number;
+  /** Where the eyes look inside the head, -1..1 on both axes. */
+  gazeX: number;
+  gazeY: number;
+}
+
+export const NEUTRAL_FACE: Readonly<FaceDrive> = Object.freeze({
+  weight: 0,
+  yaw: 0,
+  pitch: 0,
+  roll: 0,
+  eyeOpen: 1,
+  mouthOpen: 0,
+  smile: 0,
+  browRaise: 0,
+  gazeX: 0,
+  gazeY: 0,
+});
+
+/** Brow travel at full raise, in the units of the rig's browLeftY / browRightY params. */
+const BROW_TRAVEL = 0.014;
+
+/**
+ * Writes the face into the signal table so rig templates can read it directly:
+ * face.weight, face.yaw, face.pitch, face.roll, face.eyeOpen, face.mouthOpen,
+ * face.smile, face.browRaise, face.gazeX, face.gazeY.
+ */
+export function publishFaceSignals(sig: SignalTable, face: FaceDrive | null | undefined): void {
+  const f = face ?? NEUTRAL_FACE;
+  sig.set('face.weight', f.weight);
+  sig.set('face.yaw', f.yaw);
+  sig.set('face.pitch', f.pitch);
+  sig.set('face.roll', f.roll);
+  sig.set('face.eyeOpen', f.eyeOpen);
+  sig.set('face.mouthOpen', f.mouthOpen);
+  sig.set('face.smile', f.smile);
+  sig.set('face.browRaise', f.browRaise);
+  sig.set('face.gazeX', f.gazeX);
+  sig.set('face.gazeY', f.gazeY);
+}
+
+/**
+ * Lets the face take over the expression parameters it can see. The mouth follows
+ * the face (the expression's cat smile still shows when the mouth is closed), and
+ * the brows move on top of the expression's own brow pose. Called after the
+ * expression parameters have eased for this frame.
+ */
+export function applyFaceToParams(sig: SignalTable, face: FaceDrive | null | undefined): void {
+  const w = clamp(face?.weight ?? 0, 0, 1);
+  if (!face || w <= 0) return;
+
+  const open = clamp(face.mouthOpen, 0, 1);
+  const smile = clamp(Math.max(face.smile, sig.get('mouthCat')), 0, 1);
+  const closed = 1 - open;
+  sig.set('mouthOpen', lerp(sig.get('mouthOpen'), open, w));
+  sig.set('mouthCat', lerp(sig.get('mouthCat'), closed * smile, w));
+  sig.set('mouthNeutral', lerp(sig.get('mouthNeutral'), closed * (1 - smile), w));
+
+  const brow = clamp(face.browRaise, -1, 1) * BROW_TRAVEL * w;
+  sig.set('browLeftY', sig.get('browLeftY') + brow);
+  sig.set('browRightY', sig.get('browRightY') + brow);
+}
+
+/**
+ * How closed the eyes are this frame: the automatic blink when nobody is driving,
+ * the performer's own eyes when they are. Values past 1 mean wide open and come
+ * back as a negative closure, which widens the eye a little.
+ */
+export function blendBlink(autoClose: number, face: FaceDrive | null | undefined): number {
+  const w = clamp(face?.weight ?? 0, 0, 1);
+  if (!face || w <= 0) return autoClose;
+  const faceClose = clamp(1 - face.eyeOpen, -0.15, 1);
+  return lerp(autoClose, faceClose, w);
+}
