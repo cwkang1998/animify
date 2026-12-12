@@ -210,6 +210,9 @@ export class Live2DStage {
 
     this.scene.add(this.bgGroup, this.petalGroup, this.explodedGuides);
     this.onResize();
+    // The canvas shares the window with the app's side panel, so it follows its own box;
+    // the window listener catches device-pixel-ratio changes, which do not resize the box.
+    new ResizeObserver(this.onResize).observe(canvas);
     window.addEventListener('resize', this.onResize);
     window.addEventListener('pointermove', this.onPointerMove);
   }
@@ -490,17 +493,21 @@ export class Live2DStage {
   // -------------------------------------------------------------------------
 
   private onResize = (): void => {
+    const { clientWidth: width, clientHeight: height } = this.renderer.domElement;
+    if (!width || !height) return;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.camera.aspect = window.innerWidth / window.innerHeight;
+    // CSS sizes the canvas; updating its style here would pin it to this size.
+    this.renderer.setSize(width, height, false);
+    this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.fitBackgroundToViewport();
   };
 
   private onPointerMove = (e: PointerEvent): void => {
     if (this.gazeLocked || !this.pointerEnabled) return;
-    const nx = (e.clientX / window.innerWidth) * 2 - 1;
-    const ny = 1 - (e.clientY / window.innerHeight) * 2;
+    const box = this.renderer.domElement.getBoundingClientRect();
+    const nx = ((e.clientX - box.left) / box.width) * 2 - 1;
+    const ny = 1 - ((e.clientY - box.top) / box.height) * 2;
     this.pointerTarget.set(clamp(nx, -1, 1), clamp(ny, -1, 1));
   };
 

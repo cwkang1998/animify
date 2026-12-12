@@ -1,4 +1,4 @@
-// Animify Studio, the desktop app: a face-tracking studio window, an optional
+// Animify, the desktop app: the app window (Studio and Stage modes), an optional
 // frameless output window for Window Capture, and a local server that OBS Browser
 // Sources load (with a transparent background) to show the character live.
 import { app, BrowserWindow, dialog, ipcMain, session, shell, systemPreferences } from 'electron';
@@ -10,21 +10,21 @@ import { startServer } from './server.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.resolve(here, '..', 'dist');
 const PREFERRED_PORT = Number(process.env.ANIMIFY_PORT) || 7420;
-/** Set by `npm run app:dev` to load the studio from the Vite dev server (hot reload). */
+/** Set by `npm run app:dev` to load the app from the Vite dev server (hot reload). */
 const DEV_URL = process.env.ANIMIFY_DEV_URL || '';
 const CHARACTER = process.env.ANIMIFY_CHARACTER || '';
 /** For automated checks: never show a window or ask for the camera. */
 const HIDDEN = process.env.ANIMIFY_HIDDEN === '1';
 
 let port = PREFERRED_PORT;
-let studio = null;
+let mainWindow = null;
 let output = null;
 
 const serverOrigin = () => `http://127.0.0.1:${port}`;
 const pageBase = () => (DEV_URL ? DEV_URL.replace(/\/$/, '') : serverOrigin());
 
 function pageUrl(query) {
-  const url = new URL(`${pageBase()}/vtuber.html`);
+  const url = new URL(`${pageBase()}/index.html`);
   if (CHARACTER) url.searchParams.set('character', CHARACTER);
   for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
   return url.href;
@@ -53,32 +53,32 @@ function lockDown(win) {
 function preloadArgs() {
   return [
     `--animify-relay=ws://127.0.0.1:${port}/live`,
-    `--animify-output=${serverOrigin()}/vtuber.html?view=output&bg=transparent${CHARACTER ? `&character=${CHARACTER}` : ''}`,
+    `--animify-output=${serverOrigin()}/index.html?view=output&bg=transparent${CHARACTER ? `&character=${CHARACTER}` : ''}`,
   ];
 }
 
-function createStudio() {
-  studio = new BrowserWindow({
+function createMainWindow() {
+  mainWindow = new BrowserWindow({
     width: 1360,
     height: 860,
     minWidth: 900,
     minHeight: 600,
-    title: 'Animify Studio',
+    title: 'Animify',
     show: !HIDDEN,
     backgroundColor: '#1c1a22',
     webPreferences: {
       preload: path.join(here, 'preload.cjs'),
       contextIsolation: true,
       sandbox: true,
-      // Keep tracking while the studio is behind OBS or minimised.
+      // Keep tracking while the app is behind OBS or minimised.
       backgroundThrottling: false,
       additionalArguments: preloadArgs(),
     },
   });
-  lockDown(studio);
-  studio.loadURL(pageUrl({}));
-  studio.on('closed', () => {
-    studio = null;
+  lockDown(mainWindow);
+  mainWindow.loadURL(pageUrl({}));
+  mainWindow.on('closed', () => {
+    mainWindow = null;
     output?.close();
   });
 }
@@ -106,7 +106,7 @@ function openOutput({ backdrop = 'green', alwaysOnTop = false } = {}) {
     },
   });
   lockDown(output);
-  // The output window follows the studio's backdrop unless it is transparent,
+  // The output window follows the app's backdrop unless it is transparent,
   // which the window itself must be created with.
   output.loadURL(pageUrl(transparent ? { view: 'output', bg: 'transparent' } : { view: 'output' }));
   output.on('closed', () => (output = null));
@@ -122,36 +122,36 @@ async function main() {
   session.defaultSession.setPermissionCheckHandler((wc, permission, origin) =>
     permission === 'media' ? isOwnUrl(origin) : false
   );
-  if (!DEV_URL && !existsSync(path.join(DIST, 'vtuber.html'))) {
-    dialog.showErrorBox('Animify Studio', 'The studio has not been built yet. Run "npm run app" (it builds first).');
+  if (!DEV_URL && !existsSync(path.join(DIST, 'index.html'))) {
+    dialog.showErrorBox('Animify', 'The app has not been built yet. Run "npm run app" (it builds first).');
     app.quit();
     return;
   }
   try {
     const started = await startServer({ root: DIST, port: PREFERRED_PORT });
     port = started.port;
-    console.log(`Animify Studio: OBS Browser Source address ${serverOrigin()}/vtuber.html?view=output&bg=transparent`);
+    console.log(`Animify: OBS Browser Source address ${serverOrigin()}/index.html?view=output&bg=transparent`);
   } catch (err) {
-    dialog.showErrorBox('Animify Studio', `Could not start the local server: ${err.message}`);
+    dialog.showErrorBox('Animify', `Could not start the local server: ${err.message}`);
     app.quit();
     return;
   }
 
   ipcMain.on('animify:open-output', (e, opts) => {
-    if (e.sender !== studio?.webContents) return;
+    if (e.sender !== mainWindow?.webContents) return;
     openOutput({
       backdrop: typeof opts?.backdrop === 'string' ? opts.backdrop : 'green',
       alwaysOnTop: Boolean(opts?.alwaysOnTop),
     });
   });
 
-  createStudio();
-  // Asked after the studio is up, so an unanswered prompt never hides the window or the OBS address.
+  createMainWindow();
+  // Asked after the app window is up, so an unanswered prompt never hides the window or the OBS address.
   if (!HIDDEN && process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('camera') !== 'granted') {
     systemPreferences.askForMediaAccess('camera');
   }
   app.on('activate', () => {
-    if (!studio) createStudio();
+    if (!mainWindow) createMainWindow();
   });
 }
 

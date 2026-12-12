@@ -36,7 +36,7 @@ export async function startServer({ root, port, tries = 10 }) {
       }
       const { pathname } = new URL(req.url ?? '/', 'http://localhost');
       let rel = decodeURIComponent(pathname);
-      if (rel.endsWith('/')) rel += 'vtuber.html';
+      if (rel.endsWith('/')) rel += 'index.html';
       const file = path.resolve(rootDir, `.${rel}`);
       if (file !== rootDir && !file.startsWith(rootDir + path.sep)) {
         res.writeHead(403).end();

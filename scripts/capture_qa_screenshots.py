@@ -24,11 +24,11 @@ CHROME = os.environ.get("CHROME_BIN", "/Applications/Google Chrome.app/Contents/
 SHOT_TIMEOUT_S = 30
 
 SHOTS = [
-    ("qa_webgl_full_stage.png", "?preset=stage&expr=neutral", "1280,820"),
-    ("qa_webgl_face_closeup_gaze.png", "?preset=closeup&expr=sparkle&gaze=0.85,0.20", "1080,1080"),
-    ("qa_webgl_cozy_closeup.png", "?preset=closeup&expr=cozy", "1080,1080"),
-    ("qa_webgl_wave_parallax.png", "?preset=stage&expr=wave&walk=0.35", "1280,820"),
-    ("qa_webgl_exploded_3d.png", "?preset=exploded&wireframe=1", "1280,820"),
+    ("qa_webgl_full_stage.png", "?mode=stage&hideui=1&relay=off&preset=stage&expr=neutral", "1280,820"),
+    ("qa_webgl_face_closeup_gaze.png", "?mode=stage&hideui=1&relay=off&preset=closeup&expr=sparkle&gaze=0.85,0.20", "1080,1080"),
+    ("qa_webgl_cozy_closeup.png", "?mode=stage&hideui=1&relay=off&preset=closeup&expr=cozy", "1080,1080"),
+    ("qa_webgl_wave_parallax.png", "?mode=stage&hideui=1&relay=off&preset=stage&expr=wave&walk=0.35", "1280,820"),
+    ("qa_webgl_exploded_3d.png", "?mode=stage&hideui=1&relay=off&preset=exploded&wireframe=1", "1280,820"),
 ]
 
 

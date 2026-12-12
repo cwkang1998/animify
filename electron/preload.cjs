@@ -1,4 +1,4 @@
-// Gives the studio page the few things only the desktop app knows: where its
+// Gives the app page the few things only the desktop app knows: where its
 // relay and OBS address are, and a way to open the output window.
 const { contextBridge, ipcRenderer } = require('electron');
 

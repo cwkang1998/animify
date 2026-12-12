@@ -5,17 +5,24 @@ Each character is a stack of cut-out layers drawn as deformable meshes in
 Three.js; a rig template says how every layer moves (head turn, gaze, blink,
 breathing, hair and cloth springs, wind, expressions, talking).
 
-For streaming, **Animify Studio** is a desktop app that drives the puppet from
-your webcam and sends it to OBS:
+Animify is one app with two modes, picked by the tabs at the top of the side panel:
+
+- **Studio** drives the puppet from your webcam and sends it to OBS: camera,
+  calibration, background, framing, tuning and the OBS address.
+- **Stage** puts her in the Sakura Street scene: she follows the pointer and walks,
+  with the Stage, Closeup and Layers views, the mesh overlay and wind gusts.
+
+Expressions and talking sit above the tabs and work in both. Face tracking keeps
+running in either mode, and OBS keeps receiving her bust shot.
 
 ```bash
 npm install
-npm run app        # builds, then opens the studio
+npm run app        # builds, then opens the desktop app
 ```
 
-Add `http://127.0.0.1:7420/vtuber.html?view=output&bg=transparent` to OBS as a
-Browser Source. [docs/VTUBER.md](docs/VTUBER.md) covers the studio, OBS setup
-and how it fits together.
+Add `http://127.0.0.1:7420/index.html?view=output&bg=transparent` to OBS as a
+Browser Source. [docs/VTUBER.md](docs/VTUBER.md) covers the Studio mode, OBS
+setup and how it fits together.
 
 ## Run in the browser
 
@@ -23,17 +30,27 @@ and how it fits together.
 npm run dev        # http://127.0.0.1:5173
 ```
 
-Move the pointer and she follows it. Keys: **A/D** or **←/→** walk, **1/2/3**
-switch between the Stage, Closeup and Layers views, **W** shows the meshes,
-**G** sends a gust of wind, **T** starts and stops talking (the Talk button, shown
-when the character's rig has a mouth). On touch screens, walk buttons sit beside
-the expressions.
+Keys (ignored while typing in a field):
+
+| Key | Does | Mode |
+| --- | --- | --- |
+| **1**–**9** | Expressions | both |
+| **T** | Start and stop talking (shown when the character's rig has a mouth) | both |
+| **C** | Calibrate the resting face (camera on) | both |
+| **W** | Show the meshes | both |
+| **G** | Send a gust of wind | both |
+| **V** | Cycle the Stage, Closeup and Layers views | Stage |
+| **A/D** or **←/→** | Walk (hold) | Stage |
+
+The Stage panel has walk buttons for touch screens.
 
 Pick a character and scene with `?character=<id>&scene=<id>` (defaults:
-`koharu`, `sakura_street`). Other query parameters, used for screenshots:
-`preset=stage|closeup|exploded`, `expr=<expression>`, `gaze=x,y` (locks the
-gaze, -1..1), `walk=x` (starting position), `autowalk=1|-1`, `wireframe=1`,
-`talk=1` (starts talking), `hideui=1`.
+`koharu`, `sakura_street`) and the mode with `mode=studio|stage` (otherwise the
+last one used). Other query parameters, used for screenshots:
+`preset=stage|closeup|exploded` (opens Stage in that view), `expr=<expression>`,
+`gaze=x,y` (locks the gaze, -1..1), `walk=x` (starting position),
+`autowalk=1|-1`, `wireframe=1`, `talk=1` (starts talking), `hideui=1` (hides the
+side panel), `debug=1` (exposes `window.animifyDebug`, with `app.setMode`).
 
 ## Layout
 
@@ -46,7 +63,8 @@ gaze, -1..1), `walk=x` (starting position), `autowalk=1|-1`, `wireframe=1`,
 | `docs/character-format.md` | The character format: package layout, fields, roles, validation |
 | `src/rig/` | The rig engine (schema, signals, deformers, character rig) |
 | `src/stage.ts` | Scene, camera, input, background and particles |
-| `src/tracking/`, `src/vtuber/`, `src/live/` | Face tracking, the studio page and its OBS output, the live relay client |
+| `src/app/` | The app page (`index.html`): modes, side panel, keys and the OBS output view |
+| `src/tracking/`, `src/live/` | Face tracking and the live relay client |
 | `electron/` | The desktop app: windows, camera permission, local server and relay |
 | `raw_plates/` | Source art the pipeline cuts up |
 | `scripts/` | Asset pipeline and screenshot capture (Python) |

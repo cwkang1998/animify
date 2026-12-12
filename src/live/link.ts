@@ -1,5 +1,5 @@
 import type { FaceDrive } from '../rig/faceDrive';
-import type { BackdropSetting } from '../vtuber/settings';
+import type { BackdropSetting } from '../app/settings';
 
 /**
  * Carries the studio's live puppet state to output views: other windows of the

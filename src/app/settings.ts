@@ -1,5 +1,6 @@
 import type { Backdrop } from '../stage';
 import { DEFAULT_TRACKING, NO_CALIBRATION, type Calibration, type TrackingSettings } from '../tracking/faceSolver';
+import { parseMode, type Mode } from './shell';
 
 /** Backdrop as the studio stores it: a named choice plus the custom colour. */
 export type BackdropSetting = 'transparent' | 'green' | 'blue' | 'magenta' | 'scene' | `#${string}`;
@@ -33,6 +34,7 @@ export interface StudioSettings {
   backdrop: BackdropSetting;
   zoom: number;
   offsetY: number;
+  mode: Mode;
 }
 
 const STORAGE_KEY = 'animify.studio.v1';
@@ -45,6 +47,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   backdrop: 'green',
   zoom: 1,
   offsetY: 0,
+  mode: 'studio',
 };
 
 export function loadSettings(): StudioSettings {
@@ -58,6 +61,7 @@ export function loadSettings(): StudioSettings {
       tracking: { ...DEFAULT_TRACKING, ...saved.tracking },
       calibration: { ...NO_CALIBRATION, ...saved.calibration },
       backdrop: parseBackdrop(saved.backdrop ?? null) ?? DEFAULT_SETTINGS.backdrop,
+      mode: parseMode(saved.mode) ?? DEFAULT_SETTINGS.mode,
     };
   } catch {
     return structuredClone(DEFAULT_SETTINGS);

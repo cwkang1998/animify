@@ -50,7 +50,7 @@ const CDP_PORT = 9333;
 const OBS_WS_PORT = 4455;
 const ORIGIN = `http://127.0.0.1:${APP_PORT}`;
 const RELAY = `ws://127.0.0.1:${APP_PORT}/live`;
-const outputUrl = (bg) => `${ORIGIN}/vtuber.html?view=output&bg=${bg}`;
+const outputUrl = (bg) => `${ORIGIN}/index.html?view=output&bg=${bg}`;
 
 const OBS_APP = '/Applications/OBS.app';
 const OBS_BIN = path.join(OBS_APP, 'Contents/MacOS/OBS');
@@ -711,7 +711,7 @@ async function studioChecks() {
 
   const target = await waitFor('the studio page in DevTools', async () => {
     const list = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json();
-    return list.find((t) => t.type === 'page' && /\/vtuber\.html/.test(t.url) && !/view=output/.test(t.url));
+    return list.find((t) => t.type === 'page' && /\/index\.html/.test(t.url) && !/view=output/.test(t.url));
   });
   ctx.cdp = await Cdp.attach(target.webSocketDebuggerUrl);
   const cdp = ctx.cdp;
@@ -782,7 +782,7 @@ async function serverChecks() {
   check(
     'server: output page for OBS',
     page.status === 200 && /text\/html/.test(page.type) && /stage-canvas/.test(html) && js?.status === 200 && /javascript/.test(js.type),
-    `GET /vtuber.html?view=output&bg=transparent -> ${page.status} ${page.type}, ${page.body.length} bytes; ${script ?? 'no module script'} -> ${js?.status} ${js?.type} ${js?.body.length} bytes`
+    `GET /index.html?view=output&bg=transparent -> ${page.status} ${page.type}, ${page.body.length} bytes; ${script ?? 'no module script'} -> ${js?.status} ${js?.type} ${js?.body.length} bytes`
   );
 }
 

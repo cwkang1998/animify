@@ -1,9 +1,11 @@
-# Animify Studio: face-tracked VTuber mode
+# Studio mode: face tracking and OBS
 
 Your webcam drives the layered character like a Live2D model: head turn, nod and
-tilt, blinks, mouth, smile, brows and eye direction. The studio runs in the
-browser or as a desktop app (Electron), and sends the character to OBS with a
-transparent or chroma-key background.
+tilt, blinks, mouth, smile, brows and eye direction. The app runs in the browser
+or as a desktop app (Electron), and sends the character to OBS with a transparent
+or chroma-key background. This is its **Studio** mode; the **Stage** tab puts her
+in the scene instead, where your face keeps driving her and OBS keeps receiving
+the Studio's bust shot.
 
 ## Run it
 
@@ -20,14 +22,14 @@ Browser only, with hot reload:
 npm run dev
 ```
 
-then open http://127.0.0.1:5173/vtuber.html.
+then open http://127.0.0.1:5173/ (add `?mode=studio` to land on the Studio tab).
 
 Desktop app against the dev server (hot reload inside the app): run `npm run dev`
 in one terminal and `npm run app:dev` in another.
 
 `?character=<id>` picks a character from `public/characters/`.
 
-## In the studio
+## In the Studio tab
 
 1. **Start camera.** Everything runs on your machine; no video leaves it.
 2. **Calibration is automatic.** She learns your resting face within a couple of
@@ -36,9 +38,9 @@ in one terminal and `npm run app:dev` in another.
    your chair she follows. To set it at once, look at the camera with a relaxed
    face and press Calibrate (or `C`); untick *Auto* to keep it fixed. The learned
    face and every setting are saved.
-3. **Expressions** on keys `1`–`9`. Your face still drives the head, eyes, brows
-   and mouth on top of the expression.
-4. **Talk** (or `T`) toggles talking: her mouth moves in syllables and phrases,
+3. **Expressions** on keys `1`–`9` (above the tabs, in both modes). Your face still
+   drives the head, eyes, brows and mouth on top of the expression.
+4. **Talk** (or `T`, in both modes) toggles talking: her mouth moves in syllables and phrases,
    also in OBS, for streaming without a camera or with your mouth out of view.
    While the camera sees your face, your own mouth wins. The toggle shows only
    for characters whose rig can talk, and it starts off each session.
@@ -49,14 +51,14 @@ in one terminal and `npm run app:dev` in another.
 
 ## Getting it into OBS
 
-**Browser Source (best: real transparency).** Copy the address from the studio's
-OBS section (the desktop app's is `http://127.0.0.1:7420/vtuber.html?view=output&bg=transparent`)
+**Browser Source (best: real transparency).** Copy the address from the Studio tab's
+OBS section (the desktop app's is `http://127.0.0.1:7420/index.html?view=output&bg=transparent`)
 into a new Browser Source. Set its size to match your canvas (for example
-1080 × 1080 or 1920 × 1080). The source follows the studio live (face,
-expression, talking, background and framing) over a local WebSocket (`/live`);
-keep the studio open while streaming. Replace
+1080 × 1080 or 1920 × 1080). The source follows the app live (face,
+expression, talking, background and framing) over a local WebSocket (`/live`),
+in either mode; keep the app open while streaming. Replace
 `bg=transparent` with `bg=green` (or `scene`, or a hex colour such as `bg=00b140`)
-if you prefer, or remove `bg` to follow the studio's choice.
+if you prefer, or remove `bg` to follow the Studio tab's choice.
 
 **Window Capture + Chroma Key.** In the desktop app, choose a chroma background and
 press *Open output window*. It is frameless (drag it anywhere, `Esc` closes it).
@@ -98,7 +100,9 @@ webcam ─► FaceTracker (MediaPipe Face Landmarker: 478 points, 52 blendshapes
   as signals (`face.yaw`, `face.mouthOpen`, `face.smile`, ...) that rig templates
   can use for anything else.
 - `src/live/link.ts` and `electron/liveHub.mjs` the live relay.
-- `src/vtuber/` the studio page (`vtuber.html`) and its output view (`?view=output`).
+- `src/app/` the app page (`index.html`): the mode registry and keys (`main.ts`),
+  the Studio panel (`studio.ts`), the Stage panel (`stagePanel.ts`), saved settings,
+  and the output view (`?view=output`).
 - `electron/` the desktop app: windows, camera permission and the local server.
 
 How she moves, borrowing from Live2D and VTube Studio rigs:

@@ -1,41 +1,10 @@
-import '../style.css';
-import './studio.css';
-import { LiveLink, type LinkStatus, type LiveState } from '../live/link';
+import type { LinkStatus, LiveLink } from '../live/link';
 import type { FaceDrive } from '../rig/faceDrive';
-import { Live2DStage } from '../stage';
+import type { Live2DStage } from '../stage';
 import { FaceTracker, type RawFace } from '../tracking/faceTracker';
-import {
-  DEFAULT_TRACKING,
-  FaceSolver,
-  poseFromLandmarks,
-  poseFromMatrix,
-  type SolverReadout,
-  type TrackingSettings,
-} from '../tracking/faceSolver';
-import {
-  loadSettings,
-  parseBackdrop,
-  saveSettings,
-  toBackdrop,
-  type BackdropSetting,
-  type StudioSettings,
-} from './settings';
-
-/** Set by the Electron preload; absent in a plain browser. */
-interface AnimifyBridge {
-  isElectron: true;
-  /** ws:// address of the app's relay. */
-  relayUrl: string;
-  /** http:// address OBS should load. */
-  outputUrl: string;
-  openOutputWindow(opts: { backdrop: BackdropSetting; alwaysOnTop: boolean }): void;
-}
-
-declare global {
-  interface Window {
-    animify?: AnimifyBridge;
-  }
-}
+import { DEFAULT_TRACKING, FaceSolver, type SolverReadout, type TrackingSettings } from '../tracking/faceSolver';
+import { toBackdrop, type BackdropSetting, type StudioSettings } from './settings';
+import { byId, type ModeEntry } from './shell';
 
 /**
  * Faces go to output views as each camera frame is tracked; this only stops a
@@ -44,122 +13,25 @@ declare global {
  */
 const FACE_SEND_INTERVAL_MS = 1000 / 120;
 
-function byId<T extends HTMLElement = HTMLElement>(id: string): T {
-  const el = document.getElementById(id);
-  if (!el) throw new Error(`vtuber.html is missing #${id}`);
-  return el as T;
+export interface StudioContext {
+  stage: Live2DStage;
+  settings: StudioSettings;
+  persist(): void;
+  link: LiveLink;
+  /** Sends the live state (expression, talking, backdrop, framing) to output views. */
+  sendState(): void;
+  params: URLSearchParams;
+  /** The address OBS should load. */
+  outputUrl: string;
 }
 
-const params = new URLSearchParams(window.location.search);
-const bridge = window.animify;
-const isOutput = params.get('view') === 'output';
-if (bridge) document.body.classList.add('is-electron');
-if (isOutput) {
-  document.body.classList.add('output');
-  document.documentElement.classList.add('output-root');
-}
-
-/** The relay: the Electron app's, else the dev server's /live, unless ?relay= says otherwise. */
-function relayUrl(): string | null {
-  if (params.get('relay') === 'off') return null;
-  if (params.get('relay')) return params.get('relay');
-  if (bridge) return bridge.relayUrl;
-  if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') return null;
-  const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${scheme}//${window.location.host}/live`;
-}
-
-function outputUrl(): string {
-  if (bridge) return bridge.outputUrl;
-  const url = new URL(window.location.href);
-  url.search = '';
-  url.searchParams.set('view', 'output');
-  url.searchParams.set('bg', 'transparent');
-  return url.href;
-}
-
-async function startStage(character: string, onProgress?: (loaded: number, total: number) => void) {
-  const stage = new Live2DStage(byId<HTMLCanvasElement>('stage-canvas'));
-  await stage.init(character, params.get('scene') ?? 'sakura_street', onProgress);
-  stage.setPointerEnabled(false);
-  stage.setPreset('bust', true);
-  document.title = isOutput ? `${stage.characterName} · Animify Output` : `${stage.characterName} · Animify Studio`;
-  return stage;
-}
-
-// ---------------------------------------------------------------------------
-// Output view: mirrors whatever the studio sends.
-// ---------------------------------------------------------------------------
-
-async function runOutput(): Promise<void> {
-  const character = params.get('character') ?? 'koharu';
-  const forcedBg = parseBackdrop(params.get('bg'));
-  const stage = await startStage(character);
-  stage.setBackdrop(toBackdrop(forcedBg ?? 'transparent'));
-
-  const link = new LiveLink(relayUrl());
-  const applyState = (state: LiveState) => {
-    if (state.character !== character) {
-      // A different character needs a fresh stage.
-      const url = new URL(window.location.href);
-      url.searchParams.set('character', state.character);
-      window.location.replace(url.href);
-      return;
-    }
-    stage.setExpression(state.expression);
-    stage.setTalking(state.talking);
-    if (!forcedBg) stage.setBackdrop(toBackdrop(state.backdrop));
-    stage.setBustFraming({ zoom: state.zoom, offsetY: state.offsetY });
-  };
-  link.onMessage = (msg) => {
-    if (msg.type === 'face') stage.setFaceDrive(msg.face);
-    else if (msg.type === 'state') applyState(msg.state);
-  };
-  link.onConnected = () => link.send({ type: 'hello' });
-  link.send({ type: 'hello' });
-
-  if (bridge) window.addEventListener('keydown', (e) => e.key === 'Escape' && window.close());
-}
-
-// ---------------------------------------------------------------------------
-// Studio
-// ---------------------------------------------------------------------------
-
-async function runStudio(): Promise<void> {
-  const settings: StudioSettings = loadSettings();
-  const bgParam = parseBackdrop(params.get('bg'));
-  if (bgParam) settings.backdrop = bgParam;
-  const character = params.get('character') ?? 'koharu';
-
-  const overlay = byId('loading-overlay');
-  const stage = await startStage(character, (loaded, total) => {
-    byId('loading-text').textContent = `Loading layer ${loaded} of ${total}`;
-    byId('loading-bar').style.width = `${(loaded / total) * 100}%`;
-  });
-  overlay.classList.add('done');
-  overlay.removeAttribute('aria-busy');
-  byId('character-name').textContent = stage.characterName;
-
-  const persist = () => saveSettings(settings);
-  let expression = stage.expressions[0]?.name ?? 'neutral';
-  // Talking is part of the performance, like the expression, so it is not saved.
-  let talking = false;
-
-  // --- Live link ---------------------------------------------------------
-  const link = new LiveLink(relayUrl());
-  const state = (): LiveState => ({
-    character,
-    expression,
-    backdrop: settings.backdrop,
-    zoom: settings.zoom,
-    offsetY: settings.offsetY,
-    talking,
-  });
-  const sendState = () => link.send({ type: 'state', state: state() });
-  link.onMessage = (msg) => {
-    if (msg.type === 'hello') sendState();
-  };
-  link.onConnected = sendState;
+/**
+ * The Studio mode: camera and face tracking, calibration, background, framing,
+ * tuning and OBS. Tracking keeps running in every mode; entering Studio frames her
+ * as the bust shot OBS receives, over the saved background.
+ */
+export function setupStudio({ stage, settings, persist, link, sendState, params, outputUrl }: StudioContext) {
+  const bridge = window.animify;
   const linkStatus = byId('link-status');
   const describeLink: Record<LinkStatus, string> = {
     connected: 'Live link ready. Browser Sources update as you move.',
@@ -167,39 +39,6 @@ async function runStudio(): Promise<void> {
     'local-only': 'No live link here: run the desktop app (npm run app) or the dev server (npm run dev) for OBS.',
   };
   link.onStatus = (s) => (linkStatus.textContent = describeLink[s]);
-
-  // --- Expressions -------------------------------------------------------
-  const exprRow = byId('expr-row');
-  const exprBtns = stage.expressions.map(({ name, label }, i) => {
-    const btn = document.createElement('button');
-    btn.className = 'chip';
-    btn.dataset.expr = name;
-    btn.textContent = label;
-    btn.title = i < 9 ? `Key ${i + 1}` : '';
-    btn.addEventListener('click', () => setExpression(name));
-    exprRow.appendChild(btn);
-    return btn;
-  });
-  const setExpression = (name: string) => {
-    expression = name;
-    stage.setExpression(name);
-    exprBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.expr === name)));
-    sendState();
-  };
-  setExpression(expression);
-
-  // --- Talking -----------------------------------------------------------
-  // For streaming without a camera or with the mouth out of view; a tracked mouth wins by its weight.
-  const talkBtn = byId<HTMLButtonElement>('btn-talk');
-  byId('talk-block').hidden = !stage.canTalk;
-  const setTalking = (on: boolean) => {
-    if (!stage.canTalk) return;
-    talking = on;
-    stage.setTalking(on);
-    talkBtn.setAttribute('aria-pressed', String(on));
-    sendState();
-  };
-  talkBtn.addEventListener('click', () => setTalking(!talking));
 
   // --- Background and framing -------------------------------------------
   const bgBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-bg]'));
@@ -244,10 +83,6 @@ async function runStudio(): Promise<void> {
 
   const camBox = byId('cam-video').parentElement as HTMLElement;
   const tracker = new FaceTracker(byId<HTMLVideoElement>('cam-video'));
-  // ?debug=1 exposes the tracking pipeline to the console and to automated checks.
-  if (params.get('debug') === '1') {
-    Object.assign(window, { animifyDebug: { tracker, solver, stage, poseFromMatrix, poseFromLandmarks } });
-  }
   const camSelect = byId<HTMLSelectElement>('cam-select');
   const camBtn = byId<HTMLButtonElement>('btn-camera');
   const camStatus = byId('cam-status');
@@ -278,7 +113,6 @@ async function runStudio(): Promise<void> {
     if (cams.some((c) => c.deviceId === settings.cameraId)) camSelect.value = settings.cameraId;
     camSelect.disabled = cams.length === 0;
   };
-  await refreshCameras().catch(() => {});
 
   let lastFaceSend = 0;
   let sentNull = false;
@@ -415,7 +249,7 @@ async function runStudio(): Promise<void> {
 
   // --- OBS --------------------------------------------------------------------
   const obsUrl = byId<HTMLInputElement>('obs-url');
-  obsUrl.value = outputUrl();
+  obsUrl.value = outputUrl;
   byId('btn-copy').addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(obsUrl.value);
@@ -428,17 +262,6 @@ async function runStudio(): Promise<void> {
   byId('btn-output').addEventListener('click', () =>
     bridge?.openOutputWindow({ backdrop: settings.backdrop, alwaysOnTop: onTop.checked })
   );
-
-  // --- Keys --------------------------------------------------------------------
-  window.addEventListener('keydown', (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
-    const target = e.target as HTMLElement;
-    if (target.closest('input, select, textarea')) return;
-    const n = Number(e.key);
-    if (Number.isInteger(n) && n >= 1 && n <= exprBtns.length && n <= 9) setExpression(exprBtns[n - 1].dataset.expr!);
-    else if (e.key.toLowerCase() === 'c') calibrate();
-    else if (e.key.toLowerCase() === 't') setTalking(!talking);
-  });
 
   // --- Meters and camera overlay, once per display frame ----------------------
   const meters = buildMeters(byId('meters'));
@@ -458,10 +281,25 @@ async function runStudio(): Promise<void> {
   };
   requestAnimationFrame(drawUi);
 
-  if (settings.cameraId || params.get('autostart') === '1') {
-    // Start straight away when the camera was used before; the browser remembers the permission.
-    void startCamera();
-  }
+  // Listing cameras can take seconds, so the tabs and keys do not wait for it.
+  void refreshCameras()
+    .catch(() => {})
+    .then(() => {
+      // Start straight away when the camera was used before; the browser remembers the permission.
+      if (settings.cameraId || params.get('autostart') === '1') void startCamera();
+    });
+
+  const entry: ModeEntry = {
+    label: 'Studio',
+    panel: byId('panel-studio'),
+    enter(instant) {
+      stage.setPreset('bust', instant);
+      stage.setBackdrop(toBackdrop(settings.backdrop));
+      stage.setPointerEnabled(false);
+    },
+    exit() {},
+  };
+  return { entry, calibrate, tracker, solver };
 }
 
 interface MeterRow {
@@ -533,16 +371,3 @@ function drawLandmarks(
   }
 }
 
-const run = isOutput ? runOutput : runStudio;
-run().catch((err) => {
-  console.error('The studio could not start:', err);
-  const overlay = document.getElementById('loading-overlay');
-  const text = document.getElementById('loading-text');
-  if (overlay && text) {
-    overlay.style.display = 'flex';
-    overlay.classList.remove('done');
-    overlay.classList.add('failed');
-    overlay.setAttribute('role', 'alert');
-    text.textContent = `The studio could not start. ${err instanceof Error ? err.message : String(err)}`;
-  }
-});
