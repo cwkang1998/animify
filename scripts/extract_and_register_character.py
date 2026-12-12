@@ -875,7 +875,11 @@ def main() -> None:
     QA_DIR.mkdir(parents=True, exist_ok=True)
 
     print("=== Step 1: Keying the master and registering the plates ===")
-    master_rgba = key_slate_background(load_rgb("master_character.png"), low_thresh=14.0, high_thresh=34.0)
+    # Slate also shows through gaps the hair encloses against the shoulders and arms;
+    # left opaque, projection would hand it to the back hair. No drawn colour lies
+    # this close to the slate, so every interior match is such a gap.
+    master_rgba = key_slate_background(load_rgb("master_character.png"), low_thresh=14.0, high_thresh=34.0,
+                                       allow_interior_holes=True)
     Image.fromarray(master_rgba, mode="RGBA").save(QA_DIR / "master_character_keyed.png")
     registered = key_and_register_plates(master_rgba)
 
