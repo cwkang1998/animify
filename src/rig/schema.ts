@@ -4,6 +4,8 @@
  * A character package (public/characters/<id>/character.json) lists layers with
  * geometry and a `role`. A rig template (public/rig_templates/<name>.json) says
  * how each role moves. Nothing in the runtime refers to a layer or role by name.
+ * The character format is specified in docs/character-format.md; `npm run schema`
+ * generates the JSON Schemas in public/schemas/ from these types.
  */
 
 /**
@@ -86,9 +88,20 @@ export interface RoleRig {
   opacity?: Linear;
   /**
    * Layers drawn through an eye-white clip mask (the layer needs `clipMask`, with
-   * the same box and depthBias as the mask layer).
+   * the same box and depthBias as the mask layer). `clipRole` names the mask's
+   * role, so the importer can pair iris_left with eye_sclera_left.
    */
-  eye?: { gaze?: number; scale?: Linear; shimmer?: Linear; bright?: Linear };
+  eye?: { gaze?: number; scale?: Linear; shimmer?: Linear; bright?: Linear; clipRole?: string };
+  /** Default pivot for layers of this role, [0..1] inside the layer's box, top-left origin. */
+  pivot?: [number, number];
+  /** Default mesh subdivision for layers of this role. */
+  grid?: [number, number];
+  /**
+   * Importer hint: layers of this role share the box of the layer with this role
+   * and the same suffix (eyelash_open_left shares eye_sclera_left's), so they
+   * squash and move together. The runtime ignores it.
+   */
+  boxWith?: string;
   deformers?: DeformerSpec[];
   wireColor?: string;
 }
@@ -121,6 +134,23 @@ export interface ExpressionSpec {
   params: Record<string, number>;
 }
 
+/**
+ * How talking flaps the mouth: phrases of syllables, each one smooth open-close
+ * bump. Every range is [min, max], picked uniformly per syllable, gap or phrase.
+ */
+export interface TalkSpec {
+  /** Seconds one syllable (one open-close bump) lasts. */
+  syllable: [number, number];
+  /** Seconds the mouth stays shut between syllables of a phrase. */
+  gap: [number, number];
+  /** Syllables per phrase (whole numbers, at least 1). */
+  phrase: [number, number];
+  /** Seconds the mouth stays shut between phrases. */
+  pause: [number, number];
+  /** How far each syllable opens the mouth at its peak, 0..1. */
+  open: [number, number];
+}
+
 export interface RigTemplate {
   /** Every expression parameter with its resting value. */
   params: Record<string, number>;
@@ -142,22 +172,35 @@ export interface RigTemplate {
     blink: { interval: [number, number]; first: number; duration: number; doubleChance: number };
   };
   root: { y: Linear };
+  /**
+   * Lets the character talk. While talking, the open mouth follows `talk` over the
+   * expression's mouth (signals `talk.open` and `talk.active`), and the closed
+   * params share what is left in proportion to the expression's values; when they
+   * are all near 0 (an open-mouth expression) the first one takes it, so a closed
+   * mouth always shows between syllables. All of them must be in `params`.
+   */
+  mouth?: { openParam: string; closedParams: string[]; talk: TalkSpec };
   roles: Record<string, RoleRig>;
 }
 
 export interface LayerMeta {
+  /**
+   * Unique within the character; `clipMask` refers to layers by it.
+   * @minLength 1
+   */
   id: string;
   /** Key into the template's `roles`. A layer with an unknown role is drawn static. */
   role: string;
-  /** Path relative to the character folder. */
+  /** PNG texture, relative to the character folder, separated by `/`. */
   file: string;
-  /** [x0, y0, x1, y1] in master pixel coordinates. */
+  /** [x0, y0, x1, y1] in master pixels, x0 < x1 and y0 < y1. The texture is stretched to fill it. */
   bbox: [number, number, number, number];
+  /** Drawing order, lowest first (ties keep manifest order), and depth. */
   z: number;
-  /** Normalized [0..1] inside the bbox, top-left origin. */
-  pivot: [number, number];
-  /** [segX, segY] mesh subdivision. */
-  grid: [number, number];
+  /** Normalized [0..1] inside the bbox, top-left origin. Default: the role's, else the centre. */
+  pivot?: [number, number];
+  /** [segX, segY] mesh subdivision. Default: the role's, else 16 x 16. */
+  grid?: [number, number];
   /** Id of the layer whose alpha clips this one. */
   clipMask?: string;
   /** Per-layer overrides; each field given replaces the role's field whole. */
@@ -165,12 +208,32 @@ export interface LayerMeta {
 }
 
 export interface CharacterManifest {
+  /** This JSON Schema, for editors: `../../schemas/character.schema.json`. The runtime ignores it. */
+  $schema?: string;
+  /** Format version; it changes only on a breaking change. */
   version: 2;
+  /** Display name. */
   name: string;
+  /**
+   * Rig template: public/rig_templates/<template>.json.
+   * @pattern ^[a-z0-9_-]+$
+   */
   template: string;
+  /**
+   * Width of the master canvas, in pixels.
+   * @exclusiveMinimum 0
+   */
   masterWidth: number;
+  /**
+   * Height of the master canvas, in pixels. Its bottom edge is the ground line.
+   * @exclusiveMinimum 0
+   */
   masterHeight: number;
-  /** Height of the master canvas in world units. Default 1.84. */
+  /**
+   * Height of the master canvas in world units.
+   * @exclusiveMinimum 0
+   * @default 1.84
+   */
   worldHeight?: number;
   /** The point the head rolls about, in master pixels. */
   headPivot: [number, number];
@@ -179,6 +242,10 @@ export interface CharacterManifest {
    * Default: the `head_base` layer's box, enlarged slightly.
    */
   headEllipse?: { center: [number, number]; radius: [number, number] };
+  /**
+   * The layers, in any order: `z` decides the drawing order.
+   * @minItems 1
+   */
   layers: LayerMeta[];
   /**
    * Overrides merged over the template. Each section merges by key; an entry given

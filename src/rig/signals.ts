@@ -26,7 +26,8 @@ export class SignalTable {
   }
 
   public set(name: string, value: number): void {
-    this.values[this.slot(name)] = value;
+    const idx = this.slot(name);
+    this.values[idx] = value;
   }
 
   public get(name: string): number {

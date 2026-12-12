@@ -110,7 +110,7 @@ def inpaint_region(rgb: np.ndarray, hole_mask: np.ndarray) -> np.ndarray:
 
 def with_alpha(rgb: np.ndarray, alpha: np.ndarray) -> np.ndarray:
     """RGBA from uint8 RGB and a 0..1 alpha, colours bled into the clear areas."""
-    return bleed_colours(np.dstack([rgb, np.clip(alpha * 255.0, 0, 255).astype(np.uint8)]), 3)
+    return bleed_colours(np.dstack([rgb, np.clip(alpha * 255.0, 0, 255).astype(np.uint8)]))
 
 
 # ---------------------------------------------------------------------------

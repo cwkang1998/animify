@@ -6,11 +6,14 @@ import { createClippedIrisMaterial, createDeformableLayerMaterial } from '../sha
 import { compileDeformer, type CompiledDeformer } from './deformers';
 import type { CharacterManifest, ExpressionSpec, RigTemplate, RoleRig } from './schema';
 import { CompiledLinear, SignalTable } from './signals';
+import { Talker } from './talk';
 
 const { clamp, lerp } = THREE.MathUtils;
 
 const DEFAULT_WORLD_HEIGHT = 1.84;
 const DEFAULT_WIRE_COLOR = 0x88d8ff;
+const DEFAULT_PIVOT: [number, number] = [0.5, 0.5];
+const DEFAULT_GRID: [number, number] = [16, 16];
 /** Character layers draw after the background planes. */
 const RENDER_ORDER_BASE = 20;
 /** Manifest z units to world units: layers sit almost coplanar in the normal view. */
@@ -19,8 +22,15 @@ const LAYER_Z_SCALE = 0.14;
 const EXPLODE_Z_START = -0.28;
 const EXPLODE_Z_SPAN = 1.6;
 
-/** Expression parameters ease toward their targets at this rate (per second). */
+/** Expression parameters (and the talk weight) ease toward their targets at this rate (per second). */
 const EXPRESSION_RATE = 9;
+/** Once talking stops and its weight eases below this, the mouth is the expression's alone again. */
+const TALK_SETTLED = 1e-3;
+/**
+ * While talking, closed mouth params whose sum is below this hand the rest of it
+ * to the first one, so an open-mouth expression still closes between syllables.
+ */
+const TALK_CLOSED_FLOOR = 0.05;
 
 const WALK_MAX_SPEED = 0.62;
 const WALK_LIMIT = 0.52;
@@ -96,11 +106,21 @@ interface RigLayer {
   deformers: CompiledDeformer[];
 }
 
+/** A template's `mouth`, resolved to signal slots. */
+interface MouthRig {
+  talker: Talker;
+  openSlot: number;
+  closedSlots: number[];
+  talkOpenSlot: number;
+  talkActiveSlot: number;
+}
+
 type HeadEllipse = NonNullable<CharacterManifest['headEllipse']>;
 
 /** The head_base layer's box, slightly enlarged, as the surface the head turns on. */
 function headEllipseFromLayer(manifest: CharacterManifest): HeadEllipse {
-  const head = manifest.layers.find((l) => l.role === 'head_base');
+  const head =
+    manifest.layers.find((l) => l.id === 'head_base') ?? manifest.layers.find((l) => l.role === 'head_base');
   if (!head) {
     console.warn('No head_base layer and no headEllipse in the manifest: the head will turn flat.');
   }
@@ -144,7 +164,8 @@ export function resolveRig(template: RigTemplate, manifest: CharacterManifest): 
 
 /**
  * One character: its layer meshes plus everything that moves them. What each layer
- * does comes from the rig template; walking, blinking and the head turn are built in.
+ * does comes from the rig template; walking, blinking, talking and the head turn are
+ * built in.
  */
 export class CharacterRig {
   public readonly group = new THREE.Group();
@@ -201,6 +222,11 @@ export class CharacterRig {
   private blinkProgress = 0;
   private isBlinking = false;
   private pendingDoubleBlink = false;
+
+  private readonly mouth: MouthRig | null = null;
+  private talking = false;
+  /** 0 = the expression's mouth, 1 = fully talking. */
+  private talkWeight = 0;
 
   constructor(
     manifest: CharacterManifest,
@@ -261,6 +287,20 @@ export class CharacterRig {
     this.rootYLinear = new CompiledLinear(sig, rig.root.y);
     this.blinkTimer = rig.eyes.blink.first;
 
+    if (rig.mouth) {
+      const { openParam, closedParams, talk } = rig.mouth;
+      if (closedParams.length === 0) throw new Error('Rig mouth: closedParams is empty');
+      const missing = [openParam, ...closedParams].filter((p) => !(p in rig.params));
+      if (missing.length > 0) throw new Error(`Rig mouth: ${missing.join(', ')} not in params`);
+      this.mouth = {
+        talker: new Talker(talk),
+        openSlot: sig.slot(openParam),
+        closedSlots: closedParams.map((n) => sig.slot(n)),
+        talkOpenSlot: sig.slot('talk.open'),
+        talkActiveSlot: sig.slot('talk.active'),
+      };
+    }
+
     this.buildLayers(manifest, textures, opts.groundOffsetY ?? 0);
   }
 
@@ -280,6 +320,16 @@ export class CharacterRig {
 
   public setWalkPosition(x: number): void {
     this.walkX = clamp(x, -WALK_LIMIT, WALK_LIMIT);
+  }
+
+  /** True when the rig template has a `mouth` to talk with. */
+  public get canTalk(): boolean {
+    return this.mouth !== null;
+  }
+
+  /** Starts or stops talking; a rig that cannot talk ignores it. */
+  public setTalking(on: boolean): void {
+    this.talking = on;
   }
 
   private buildLayers(manifest: CharacterManifest, textures: Map<string, THREE.Texture>, groundOffsetY: number): void {
@@ -318,6 +368,8 @@ export class CharacterRig {
       const material = maskTex ? createClippedIrisMaterial(tex, maskTex) : createDeformableLayerMaterial(tex);
 
       const [x0, y0, x1, y1] = meta.bbox;
+      const pivot = meta.pivot ?? role.pivot ?? DEFAULT_PIVOT;
+      const grid = meta.grid ?? role.grid ?? DEFAULT_GRID;
       const layer = new DeformableLayer({
         id: meta.id,
         width: (x1 - x0) * pxToWorld,
@@ -325,10 +377,10 @@ export class CharacterRig {
         restX: worldX((x0 + x1) * 0.5),
         restY: worldY((y0 + y1) * 0.5),
         restZ: meta.z * LAYER_Z_SCALE,
-        pivotNormX: meta.pivot[0],
-        pivotNormY: meta.pivot[1],
-        segX: meta.grid[0],
-        segY: meta.grid[1],
+        pivotNormX: pivot[0],
+        pivotNormY: pivot[1],
+        segX: grid[0],
+        segY: grid[1],
         material,
         wireColor: role.wireColor ? new THREE.Color(role.wireColor).getHex() : DEFAULT_WIRE_COLOR,
         renderOrder: RENDER_ORDER_BASE + idx,
@@ -402,6 +454,7 @@ export class CharacterRig {
       this.paramState[i] = lerp(this.paramState[i], this.paramTarget[i], exprRate);
       sig.values[this.paramSlots[i]] = this.paramState[i];
     }
+    if (this.mouth) this.stepTalk(dt, exprRate, this.mouth);
 
     this.stepWalk(dt, input.moveInput);
     this.stepEyes(this.stepBlink(dt));
@@ -456,6 +509,31 @@ export class CharacterRig {
     sig.set('walk.bob', Math.abs(stride) * WALK_BOB * activity);
     sig.set('walk.sway', stride * WALK_SWAY * activity);
     sig.set('walk.stride', stride * activity);
+  }
+
+  /**
+   * Talking mixes the mouth flaps over the expression's mouth params, weighted by
+   * how far talking has eased in. At weight 0 the params are left untouched.
+   */
+  private stepTalk(dt: number, rate: number, mouth: MouthRig): void {
+    const values = this.signals.values;
+    const envelope = mouth.talker.step(dt, this.talking);
+    this.talkWeight = lerp(this.talkWeight, this.talking ? 1 : 0, rate);
+    if (!this.talking && this.talkWeight < TALK_SETTLED) this.talkWeight = 0;
+    const weight = this.talkWeight;
+    values[mouth.talkOpenSlot] = envelope * weight;
+    values[mouth.talkActiveSlot] = weight;
+    if (weight === 0) return;
+
+    const open = lerp(values[mouth.openSlot], envelope, weight);
+    values[mouth.openSlot] = open;
+    let closedSum = 0;
+    for (const slot of mouth.closedSlots) closedSum += values[slot];
+    // Below the floor, the first closed param makes up the difference.
+    const firstExtra = Math.max(0, TALK_CLOSED_FLOOR - closedSum);
+    const share = (1 - open) / (closedSum + firstExtra);
+    for (const slot of mouth.closedSlots) values[slot] *= share;
+    values[mouth.closedSlots[0]] += firstExtra * share;
   }
 
   /** Returns how closed the eyes are from blinking alone, 0..1. */

@@ -31,6 +31,7 @@ from PIL import Image, ImageDraw
 from imaging import (
     QA_DIR,
     ROOT,
+    Box,
     alpha_composite_on_rgb,
     bleed_colours,
     border_connected,
@@ -42,11 +43,12 @@ from imaging import (
     keep_largest,
     luminance,
     make_checkerboard,
+    tight_box,
     upscale_rgba,
 )
+from import_layered_character import SCHEMA_REF, load_template, neutral_opacity, role_for_name
 from layer_projection import (
     DARK_LINE_LUM,
-    Box,
     PlateLayer,
     clean_skin,
     decompose_eye,
@@ -67,15 +69,11 @@ CENTRE_X = 431.5
 # The point the head turns about, in master pixels.
 HEAD_PIVOT = (CENTRE_X, 268.0)
 
-# Layers that exist once per eye share one rig role; every other layer's role is its id.
-PAIRED_EYE_ROLES = ("eye_sclera", "iris", "catchlight", "eyelash_open", "eyelash_happy")
-
-
-def role_for(layer_id: str) -> str:
-    for role in PAIRED_EYE_ROLES:
-        if layer_id in (f"{role}_left", f"{role}_right"):
-            return role
-    return layer_id
+# Layer roles, pivots, mesh grids and resting opacities come from the rig template.
+TEMPLATE_NAME = "anime_humanoid"
+TEMPLATE = load_template(TEMPLATE_NAME)
+# Blush opacity of the template's resting expression.
+NEUTRAL_BLUSH = neutral_opacity(TEMPLATE["roles"]["blush"], TEMPLATE["params"])
 
 
 # ---------------------------------------------------------------------------
@@ -114,30 +112,27 @@ class LayerSpec:
     id: str
     file: str
     z: float
-    pivot: Tuple[float, float]  # normalized inside the layer's bbox, top-left origin
-    grid: Tuple[int, int]
-    plate: str  # source it is cut from: a PLATES name, "master" or "expressions" (for reference)
 
 
 # Body layers, cut from the master with the plates filling in what each one hides.
 BODY_LAYERS = [
-    LayerSpec("back_hair", "01_back_hair.png", -0.22, (0.5, 0.14), (24, 32), "back_hair"),
-    LayerSpec("leg_left", "02_leg_left.png", -0.14, (0.5, 0.08), (16, 28), "legs"),
-    LayerSpec("leg_right", "03_leg_right.png", -0.14, (0.5, 0.08), (16, 28), "legs"),
-    LayerSpec("arm_left", "04_arm_left.png", -0.09, (0.20, 0.08), (18, 28), "arms"),
-    LayerSpec("arm_right", "05_arm_right.png", -0.09, (0.80, 0.08), (18, 28), "arms"),
-    LayerSpec("skirt", "06_skirt.png", -0.05, (0.5, 0.06), (22, 20), "skirt"),
-    LayerSpec("torso", "07_torso.png", 0.00, (0.5, 0.85), (20, 24), "torso"),
-    LayerSpec("neck", "08_neck.png", 0.02, (0.5, 0.85), (16, 16), "bald_head"),
-    LayerSpec("scarf_tail", "09_scarf_tail.png", 0.04, (0.45, 0.06), (16, 24), "scarf"),
-    LayerSpec("scarf_wrap", "10_scarf_wrap.png", 0.06, (0.5, 0.50), (18, 16), "scarf"),
-    LayerSpec("ear_left", "11_ear_left.png", 0.07, (0.28, 0.82), (16, 18), "master"),
-    LayerSpec("ear_right", "12_ear_right.png", 0.07, (0.72, 0.82), (16, 18), "master"),
-    LayerSpec("head_base", "13_head_base.png", 0.10, (0.5, 0.72), (20, 22), "bald_head"),
-    LayerSpec("side_lock_left", "30_side_lock_left.png", 0.195, (0.30, 0.08), (16, 24), "front_hair"),
-    LayerSpec("side_lock_right", "31_side_lock_right.png", 0.195, (0.70, 0.08), (16, 24), "front_hair"),
-    LayerSpec("front_bangs", "32_front_bangs.png", 0.215, (0.5, 0.15), (22, 22), "front_hair"),
-    LayerSpec("hair_bow", "33_hair_bow.png", 0.24, (0.45, 0.35), (16, 16), "expressions"),
+    LayerSpec("back_hair", "01_back_hair.png", -0.22),
+    LayerSpec("leg_left", "02_leg_left.png", -0.14),
+    LayerSpec("leg_right", "03_leg_right.png", -0.14),
+    LayerSpec("arm_left", "04_arm_left.png", -0.09),
+    LayerSpec("arm_right", "05_arm_right.png", -0.09),
+    LayerSpec("skirt", "06_skirt.png", -0.05),
+    LayerSpec("torso", "07_torso.png", 0.00),
+    LayerSpec("neck", "08_neck.png", 0.02),
+    LayerSpec("scarf_tail", "09_scarf_tail.png", 0.04),
+    LayerSpec("scarf_wrap", "10_scarf_wrap.png", 0.06),
+    LayerSpec("ear_left", "11_ear_left.png", 0.07),
+    LayerSpec("ear_right", "12_ear_right.png", 0.07),
+    LayerSpec("head_base", "13_head_base.png", 0.10),
+    LayerSpec("side_lock_left", "30_side_lock_left.png", 0.195),
+    LayerSpec("side_lock_right", "31_side_lock_right.png", 0.195),
+    LayerSpec("front_bangs", "32_front_bangs.png", 0.215),
+    LayerSpec("hair_bow", "33_hair_bow.png", 0.24),
 ]
 
 
@@ -179,16 +174,11 @@ FACE_LAYERS = [
              sheet_box=(705, 520, 925, 650), master_box=(417, 269, 446, 282)),
     FaceSpec("mouth_neutral", "27_mouth_neutral.png", 0.165),
 ]
-# Face layers sit in a box centred on their bbox, with a uniform mesh.
-FACE_PIVOT = (0.5, 0.5)
-FACE_GRID = (16, 16)
 
 # Where the face features sit in master_character.png.
 EYE_AREAS: Dict[str, Box] = {"left": (444, 210, 492, 252), "right": (372, 210, 420, 252)}
 MOUTH_AREA: Box = (416, 266, 449, 281)
 BLUSH_AREAS: List[Box] = [(378, 247, 414, 266), (450, 247, 488, 266)]
-# Blush opacity of the rig template's neutral expression (anime_humanoid.json).
-NEUTRAL_BLUSH = 0.55
 # Forehead and temples hidden by hair stay skin this far from the visible face.
 SCALP_MARGIN = 10
 # The hair bow: its box on plate_expressions.png, its turn to match the drawing, and
@@ -305,7 +295,7 @@ def key_slate_background(
     rgba[:, :, 3] = np.clip(np.round(alpha * 255.0), 0, 255).astype(np.uint8)
 
     rgba[rgba[:, :, 3] < 12, 3] = 0
-    return bleed_colours(rgba, 3)
+    return bleed_colours(rgba)
 
 
 # ---------------------------------------------------------------------------
@@ -338,7 +328,7 @@ def transform_rgba(rgba: np.ndarray, dx: float, dy: float, scale: float, cx: flo
         (a, b, c, d, e, f),
         resample=Image.BICUBIC,
     )
-    return bleed_colours(np.array(warped), 3)
+    return bleed_colours(np.array(warped))
 
 
 def auto_register_plate(plate_rgba: np.ndarray, master_rgba: np.ndarray, spec: PlateSpec) -> np.ndarray:
@@ -473,7 +463,7 @@ def remove_human_ears_from_bald_head(head_rgba: np.ndarray) -> np.ndarray:
     # Darken the new edge toward the outline colour so the cheek keeps a drawn line.
     clipped_edge = dilate(outside_cheek, 2) & (~outside_cheek) & (out[:, :, 3] > 100)
     out[clipped_edge, :3] = (out[clipped_edge, :3].astype(np.float32) * 0.55 + np.array(OUTLINE_RGB) * 0.45).astype(np.uint8)
-    return bleed_colours(out, 3)
+    return bleed_colours(out)
 
 
 def split_head_and_neck(head_neck_rgba: np.ndarray, split_y: int) -> Tuple[np.ndarray, np.ndarray]:
@@ -498,7 +488,7 @@ def split_head_and_neck(head_neck_rgba: np.ndarray, split_y: int) -> Tuple[np.nd
 
     head = scale_alpha(head_neck_rgba, fade_h)
     neck = scale_alpha(head_neck_rgba, fade_n)
-    return bleed_colours(head, 3), bleed_colours(neck, 3)
+    return bleed_colours(head), bleed_colours(neck)
 
 
 def split_front_bangs_and_sidelocks(front_hair_rgba: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -521,9 +511,9 @@ def split_front_bangs_and_sidelocks(front_hair_rgba: np.ndarray) -> Tuple[np.nda
     mask_bangs = 1.0 - lower_side
 
     return (
-        keep_largest(scale_alpha(front_hair_rgba, mask_bangs), 24),
-        keep_largest(scale_alpha(front_hair_rgba, mask_lock_left), 24),
-        keep_largest(scale_alpha(front_hair_rgba, mask_lock_right), 24),
+        keep_largest(scale_alpha(front_hair_rgba, mask_bangs)),
+        keep_largest(scale_alpha(front_hair_rgba, mask_lock_left)),
+        keep_largest(scale_alpha(front_hair_rgba, mask_lock_right)),
     )
 
 
@@ -539,7 +529,7 @@ def split_scarf_wrap_and_tail(scarf_rgba: np.ndarray) -> Tuple[np.ndarray, np.nd
     # Wrap: fades out below y=350 (gone by y=362) right of x=446 (fully from x=456).
     wrap_cut = np.clip((yy - 350.0) / 12.0, 0.0, 1.0) * np.clip((xx - 446.0) / 10.0, 0.0, 1.0)
     mask_wrap = 1.0 - wrap_cut
-    return bleed_colours(scale_alpha(scarf_rgba, mask_wrap), 3), bleed_colours(scale_alpha(scarf_rgba, mask_tail), 3)
+    return bleed_colours(scale_alpha(scarf_rgba, mask_wrap)), bleed_colours(scale_alpha(scarf_rgba, mask_tail))
 
 
 def extract_fox_ears(master_rgba: np.ndarray, front_hair_rgba: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
@@ -560,7 +550,7 @@ def extract_fox_ears(master_rgba: np.ndarray, front_hair_rgba: np.ndarray) -> Tu
     ear_r_mask &= ~((xx > 404) & (yy > 126))
     ear_right = np.zeros_like(master_rgba)
     ear_right[ear_r_mask] = master_rgba[ear_r_mask]
-    ear_right = keep_largest(ear_right, 24)
+    ear_right = keep_largest(ear_right)
 
     src_x = np.round(2 * CENTRE_X - xx).astype(int)
     valid_x = (src_x >= 0) & (src_x < w)
@@ -577,7 +567,7 @@ def extract_fox_ears(master_rgba: np.ndarray, front_hair_rgba: np.ndarray) -> Tu
 
     ear_left = mirrored.copy()
     ear_left[ear_l_master_mask] = master_rgba[ear_l_master_mask]
-    ear_left = keep_largest(ear_left, 24)
+    ear_left = keep_largest(ear_left)
 
     return ear_left, ear_right
 
@@ -595,16 +585,8 @@ def split_at_centre(rgba: np.ndarray, keep: str) -> np.ndarray:
 
 def extract_expression_crop(exp_rgba: np.ndarray, box: Box, pad: int = 10) -> Image.Image:
     """Crop an item from the keyed expression sheet tightly."""
-    x0, y0, x1, y1 = box
-    sub = exp_rgba[y0:y1, x0:x1]
-    ys, xs = np.where(sub[:, :, 3] > 4)
-    if len(xs) == 0:
-        raise ValueError(f"Empty expression crop {box}")
-    cx0 = max(0, int(xs.min()) - pad)
-    cy0 = max(0, int(ys.min()) - pad)
-    cx1 = min(sub.shape[1], int(xs.max()) + 1 + pad)
-    cy1 = min(sub.shape[0], int(ys.max()) + 1 + pad)
-    crop = bleed_colours(sub[cy0:cy1, cx0:cx1], 3)
+    sub = crop_box(exp_rgba, box)
+    crop = bleed_colours(crop_box(sub, tight_box(sub, pad, f"expression crop {box}")))
     return Image.fromarray(crop, mode="RGBA")
 
 
@@ -614,7 +596,7 @@ def hair_bow_plate(exp_rgba: np.ndarray) -> np.ndarray:
     x0, y0, x1, y1 = HAIR_BOW_AREA
     canvas = Image.new("RGBA", (MASTER_W, MASTER_H), (0, 0, 0, 0))
     canvas.alpha_composite(bow.resize((x1 - x0, y1 - y0), Image.LANCZOS), (x0, y0))
-    return bleed_colours(np.array(canvas), 3)
+    return bleed_colours(np.array(canvas))
 
 
 # ---------------------------------------------------------------------------
@@ -637,16 +619,6 @@ def boxes_mask(shape: Tuple[int, int], boxes: Iterable[Box]) -> np.ndarray:
     for x0, y0, x1, y1 in boxes:
         mask[y0:y1, x0:x1] = True
     return mask
-
-
-def tight_box(rgba: np.ndarray, pad: int, name: str) -> Box:
-    """Box around the visible pixels of full-canvas layer `name`, padded and kept on the canvas."""
-    ys, xs = np.where(rgba[:, :, 3] > 4)
-    if len(xs) == 0:
-        raise ValueError(f"Layer {name} has no visible pixels")
-    h, w = rgba.shape[:2]
-    return (max(0, int(xs.min()) - pad), max(0, int(ys.min()) - pad),
-            min(w, int(xs.max()) + 1 + pad), min(h, int(ys.max()) + 1 + pad))
 
 
 def crop_box(rgba: np.ndarray, box: Box) -> np.ndarray:
@@ -768,21 +740,18 @@ def lift_face_features(
 
 def save_texture(crop: np.ndarray, path: Path, scale: int, smooth_edges: bool) -> None:
     """Save a layer texture at `scale` times master resolution."""
-    big = upscale_rgba(bleed_colours(crop, 3), scale, smooth_edges)
-    Image.fromarray(bleed_colours(big, 3), mode="RGBA").save(path)
+    big = upscale_rgba(bleed_colours(crop), scale, smooth_edges)
+    Image.fromarray(bleed_colours(big), mode="RGBA").save(path)
 
 
-def layer_entry(layer_id: str, filename: str, bbox: Box, z: float, pivot: Tuple[float, float],
-                grid: Tuple[int, int], clip_mask: Optional[str] = None) -> Dict:
+def layer_entry(layer_id: str, filename: str, bbox: Box, z: float, clip_mask: Optional[str] = None) -> Dict:
     """One layer of character.json."""
     entry = {
         "id": layer_id,
-        "role": role_for(layer_id),
+        "role": role_for_name(layer_id, list(TEMPLATE["roles"])) or layer_id,
         "file": f"layers/{filename}",  # relative to the character folder
         "bbox": [int(v) for v in bbox],  # [x0, y0, x1, y1] in master pixels
         "z": z,
-        "pivot": [round(pivot[0], 4), round(pivot[1], 4)],  # normalized inside bbox, top-left origin
-        "grid": [grid[0], grid[1]],
     }
     if clip_mask:
         entry["clipMask"] = clip_mask
@@ -798,7 +767,7 @@ def save_layers_and_manifest(
         canvas = projected[spec.id]
         box = tight_box(canvas, BODY_PAD, spec.id)
         save_texture(crop_box(canvas, box), OUT_CHAR_DIR / spec.file, BODY_TEXTURE_SCALE, smooth_edges=True)
-        layers_meta.append(layer_entry(spec.id, spec.file, box, spec.z, spec.pivot, spec.grid))
+        layers_meta.append(layer_entry(spec.id, spec.file, box, spec.z))
 
     for spec in FACE_LAYERS:
         if spec.sheet_box is None:
@@ -813,13 +782,14 @@ def save_layers_and_manifest(
             height = max(1, round((x1 - x0) * sheet_crop.height / sheet_crop.width))
             top = round((y0 + y1 - height) / 2)
             box = (x0, top, x1, top + height)
-        layers_meta.append(layer_entry(spec.id, spec.file, box, spec.z, FACE_PIVOT, FACE_GRID, spec.clip_mask))
+        layers_meta.append(layer_entry(spec.id, spec.file, box, spec.z, spec.clip_mask))
     print(f"Total character layers exported: {len(layers_meta)}")
 
     manifest = {
+        "$schema": SCHEMA_REF,
         "version": 2,
         "name": "Koharu",
-        "template": "anime_humanoid",
+        "template": TEMPLATE_NAME,
         "worldHeight": 1.84,
         "masterWidth": MASTER_W,
         "masterHeight": MASTER_H,

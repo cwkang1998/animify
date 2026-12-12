@@ -5,11 +5,8 @@ export class Spring1D {
 
   constructor(
     public stiffness: number,
-    public damping: number,
-    initial = 0
-  ) {
-    this.value = initial;
-  }
+    public damping: number
+  ) {}
 
   public step(target: number, dt: number, impulse = 0): number {
     const clampedDt = Math.min(dt, 0.04);
@@ -37,7 +34,7 @@ export class WindField {
   private gustVel = 0;
   private nextAutoGust = 4.5;
 
-  public triggerGust(strength = 1.35): void {
+  public triggerGust(strength: number): void {
     // Capped so holding the gust key does not wind it up without limit.
     this.gustVel = Math.min(this.gustVel + strength * 3.8, MAX_GUST_VELOCITY);
   }

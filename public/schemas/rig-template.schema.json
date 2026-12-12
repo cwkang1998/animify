@@ -1,0 +1,696 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "params": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      },
+      "description": "Every expression parameter with its resting value."
+    },
+    "expressions": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/ExpressionSpec"
+      }
+    },
+    "oscillators": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/OscillatorSpec"
+      }
+    },
+    "springs": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/SpringSpec"
+      }
+    },
+    "twitches": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/TwitchSpec"
+      }
+    },
+    "head": {
+      "type": "object",
+      "properties": {
+        "yaw": {
+          "$ref": "#/definitions/Linear"
+        },
+        "pitch": {
+          "$ref": "#/definitions/Linear"
+        },
+        "roll": {
+          "$ref": "#/definitions/Linear"
+        },
+        "rollLimit": {
+          "type": "number"
+        },
+        "shift": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "$ref": "#/definitions/Linear"
+            },
+            "y": {
+              "$ref": "#/definitions/Linear"
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "yaw",
+        "pitch",
+        "roll",
+        "rollLimit",
+        "shift"
+      ],
+      "additionalProperties": false
+    },
+    "eyes": {
+      "type": "object",
+      "properties": {
+        "openParam": {
+          "type": "string"
+        },
+        "happyParam": {
+          "type": "string"
+        },
+        "gaze": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "$ref": "#/definitions/Linear"
+            },
+            "y": {
+              "$ref": "#/definitions/Linear"
+            },
+            "limit": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "limit"
+          ],
+          "additionalProperties": false
+        },
+        "blink": {
+          "type": "object",
+          "properties": {
+            "interval": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "first": {
+              "type": "number"
+            },
+            "duration": {
+              "type": "number"
+            },
+            "doubleChance": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "interval",
+            "first",
+            "duration",
+            "doubleChance"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "openParam",
+        "happyParam",
+        "gaze",
+        "blink"
+      ],
+      "additionalProperties": false
+    },
+    "root": {
+      "type": "object",
+      "properties": {
+        "y": {
+          "$ref": "#/definitions/Linear"
+        }
+      },
+      "required": [
+        "y"
+      ],
+      "additionalProperties": false
+    },
+    "mouth": {
+      "type": "object",
+      "properties": {
+        "openParam": {
+          "type": "string"
+        },
+        "closedParams": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "talk": {
+          "$ref": "#/definitions/TalkSpec"
+        }
+      },
+      "required": [
+        "openParam",
+        "closedParams",
+        "talk"
+      ],
+      "additionalProperties": false,
+      "description": "Lets the character talk. While talking, the open mouth follows `talk` over the expression's mouth (signals `talk.open` and `talk.active`), and the closed params share what is left in proportion to the expression's values; when they are all near 0 (an open-mouth expression) the first one takes it, so a closed mouth always shows between syllables. All of them must be in `params`."
+    },
+    "roles": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/RoleRig"
+      }
+    }
+  },
+  "required": [
+    "params",
+    "expressions",
+    "oscillators",
+    "springs",
+    "head",
+    "eyes",
+    "root",
+    "roles"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "ExpressionSpec": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        }
+      },
+      "required": [
+        "label",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    "OscillatorSpec": {
+      "type": "object",
+      "properties": {
+        "speed": {
+          "type": "number"
+        },
+        "amp": {
+          "type": "number"
+        },
+        "gate": {
+          "type": "string",
+          "description": "Name of a signal that scales the oscillator (for example an expression param)."
+        }
+      },
+      "required": [
+        "speed"
+      ],
+      "additionalProperties": false
+    },
+    "SpringSpec": {
+      "type": "object",
+      "properties": {
+        "stiffness": {
+          "type": "number"
+        },
+        "damping": {
+          "type": "number"
+        },
+        "target": {
+          "$ref": "#/definitions/Linear"
+        },
+        "impulse": {
+          "$ref": "#/definitions/Linear"
+        }
+      },
+      "required": [
+        "stiffness",
+        "damping"
+      ],
+      "additionalProperties": false
+    },
+    "Linear": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      },
+      "description": "A weighted sum of signals: `{ \"wind.force\": 0.1, \"walk.vel\": -0.14, \"const\": 0.5 }`. A key may carry a modifier prefix: `abs:` (absolute value), `pos:` (max(0, s)), `neg:` (max(0, -s)). Unknown signal names evaluate to 0."
+    },
+    "TwitchSpec": {
+      "type": "object",
+      "properties": {
+        "interval": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Seconds between twitches, picked uniformly from [min, max]."
+        },
+        "first": {
+          "type": "number"
+        },
+        "signals": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "One of these fires per twitch, chosen at random."
+        },
+        "strengths": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
+      },
+      "required": [
+        "interval",
+        "signals",
+        "strengths"
+      ],
+      "additionalProperties": false
+    },
+    "TalkSpec": {
+      "type": "object",
+      "properties": {
+        "syllable": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Seconds one syllable (one open-close bump) lasts."
+        },
+        "gap": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Seconds the mouth stays shut between syllables of a phrase."
+        },
+        "phrase": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Syllables per phrase (whole numbers, at least 1)."
+        },
+        "pause": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Seconds the mouth stays shut between phrases."
+        },
+        "open": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "How far each syllable opens the mouth at its peak, 0..1."
+        }
+      },
+      "required": [
+        "syllable",
+        "gap",
+        "phrase",
+        "pause",
+        "open"
+      ],
+      "additionalProperties": false,
+      "description": "How talking flaps the mouth: phrases of syllables, each one smooth open-close bump. Every range is [min, max], picked uniformly per syllable, gap or phrase."
+    },
+    "RoleRig": {
+      "type": "object",
+      "properties": {
+        "attach": {
+          "type": "string",
+          "enum": [
+            "head",
+            "body"
+          ],
+          "description": "`head` layers follow head yaw, pitch and roll; `body` layers stay at rest."
+        },
+        "depthBias": {
+          "type": "number",
+          "description": "Head layers only: how far the layer sits in front of (+) or behind (-) the face surface, in head radii. The head turn moves each point by its depth on a rounded head plus this, so front hair leads the face and back hair trails it."
+        },
+        "rollFactor": {
+          "type": "number",
+          "description": "Head layers only: fraction of head roll the mesh turns by, about its own pivot (the pivot itself always rides the head). Default 1."
+        },
+        "offset": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "$ref": "#/definitions/Linear"
+            },
+            "y": {
+              "$ref": "#/definitions/Linear"
+            },
+            "z": {
+              "$ref": "#/definitions/Linear"
+            }
+          },
+          "additionalProperties": false
+        },
+        "rotation": {
+          "$ref": "#/definitions/Linear"
+        },
+        "opacity": {
+          "$ref": "#/definitions/Linear",
+          "description": "Clamped to 0..1. Omitted means always opaque."
+        },
+        "eye": {
+          "type": "object",
+          "properties": {
+            "gaze": {
+              "type": "number"
+            },
+            "scale": {
+              "$ref": "#/definitions/Linear"
+            },
+            "shimmer": {
+              "$ref": "#/definitions/Linear"
+            },
+            "bright": {
+              "$ref": "#/definitions/Linear"
+            },
+            "clipRole": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "description": "Layers drawn through an eye-white clip mask (the layer needs `clipMask`, with the same box and depthBias as the mask layer). `clipRole` names the mask's role, so the importer can pair iris_left with eye_sclera_left."
+        },
+        "pivot": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Default pivot for layers of this role, [0..1] inside the layer's box, top-left origin."
+        },
+        "grid": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Default mesh subdivision for layers of this role."
+        },
+        "boxWith": {
+          "type": "string",
+          "description": "Importer hint: layers of this role share the box of the layer with this role and the same suffix (eyelash_open_left shares eye_sclera_left's), so they squash and move together. The runtime ignores it."
+        },
+        "deformers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DeformerSpec"
+          }
+        },
+        "wireColor": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "DeformerSpec": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/FieldDeformer"
+        },
+        {
+          "$ref": "#/definitions/WaveDeformer"
+        },
+        {
+          "$ref": "#/definitions/HingeDeformer"
+        }
+      ]
+    },
+    "FieldDeformer": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "field"
+        },
+        "mask": {
+          "$ref": "#/definitions/MaskSpec"
+        },
+        "x": {
+          "$ref": "#/definitions/Linear"
+        },
+        "y": {
+          "$ref": "#/definitions/Linear"
+        },
+        "z": {
+          "$ref": "#/definitions/Linear"
+        },
+        "scale": {
+          "type": "string",
+          "enum": [
+            "width",
+            "height"
+          ],
+          "description": "Multiply the displacement by the layer's own width or height."
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "description": "Displaces vertices by mask(u, v) * (x, y, z)."
+    },
+    "MaskSpec": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "one"
+        },
+        {
+          "type": "string",
+          "const": "arch"
+        },
+        {
+          "type": "string",
+          "const": "archV"
+        },
+        {
+          "type": "string",
+          "const": "bell"
+        },
+        {
+          "type": "string",
+          "const": "u"
+        },
+        {
+          "type": "string",
+          "const": "v"
+        },
+        {
+          "type": "string",
+          "const": "cup"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "fn": {
+              "type": "string",
+              "const": "ramp"
+            },
+            "axis": {
+              "type": "string",
+              "enum": [
+                "u",
+                "v"
+              ]
+            },
+            "from": {
+              "type": "number"
+            },
+            "to": {
+              "type": "number"
+            },
+            "power": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "fn",
+            "axis",
+            "from",
+            "to"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "fn": {
+              "type": "string",
+              "const": "dome"
+            },
+            "radius": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "fn",
+            "radius"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "fn": {
+              "type": "string",
+              "const": "outer"
+            },
+            "base": {
+              "type": "number"
+            },
+            "gain": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "fn",
+            "base",
+            "gain"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MaskSpec"
+          }
+        }
+      ],
+      "description": "A scalar function of a vertex's normalized (u, v); an array is a product."
+    },
+    "WaveDeformer": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "wave"
+        },
+        "axis": {
+          "type": "string",
+          "enum": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        "speed": {
+          "type": "number"
+        },
+        "ku": {
+          "type": "number"
+        },
+        "kv": {
+          "type": "number"
+        },
+        "phase": {
+          "type": "number"
+        },
+        "amp": {
+          "type": "number"
+        },
+        "gustAmp": {
+          "type": "number"
+        },
+        "mask": {
+          "$ref": "#/definitions/MaskSpec"
+        }
+      },
+      "required": [
+        "type",
+        "axis",
+        "speed"
+      ],
+      "additionalProperties": false,
+      "description": "Travelling sine wave: sin(t*speed + u*ku + v*kv + phase) * (amp + gust*gustAmp) * mask."
+    },
+    "HingeDeformer": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "hinge"
+        },
+        "angle": {
+          "$ref": "#/definitions/Linear"
+        },
+        "bend": {
+          "$ref": "#/definitions/Linear"
+        },
+        "bendMask": {
+          "$ref": "#/definitions/MaskSpec"
+        },
+        "bendPivot": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "description": "Rotates vertices about the layer pivot by `angle`. `bend` adds a second rotation weighted by `bendMask`: about `bendPivot` ([u, v] in the layer) when given, which makes a two-bone limb (shoulder + elbow, hip + knee); about the layer pivot otherwise."
+    }
+  }
+}

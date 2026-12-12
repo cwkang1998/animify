@@ -13,6 +13,8 @@ from PIL import Image, ImageDraw, ImageFilter
 ROOT = Path(__file__).resolve().parent.parent
 QA_DIR = ROOT / "qa_output"
 
+Box = Tuple[int, int, int, int]  # x0, y0, x1, y1 (exclusive)
+
 
 def gaussian_blur(arr: np.ndarray, sigma: float) -> np.ndarray:
     """Separable Gaussian blur of an HxW or HxWxC float array (edges clamped)."""
@@ -204,7 +206,7 @@ def keep_largest(rgba: np.ndarray, min_alpha: int = 24) -> np.ndarray:
     """Clear everything but the largest opaque piece of an RGBA image (drops stray fragments)."""
     out = rgba.copy()
     out[~largest_component(rgba[:, :, 3] >= min_alpha), 3] = 0
-    return bleed_colours(out, 3)
+    return bleed_colours(out)
 
 def border_connected(mask: np.ndarray) -> np.ndarray:
     """Pixels of `mask` reachable from the image border through `mask` (4-connected)."""
@@ -273,6 +275,26 @@ def upscale_rgba(rgba: np.ndarray, scale: int, smooth_edges: bool = False) -> np
         hard_edge = dilate(big_a > 0.9, scale) & ~erode(big_a >= 0.1, scale)
         big_a = np.where(hard_edge, steep, big_a)
     return to_rgba(big_rgb, big_a)
+
+
+def tight_box(rgba: np.ndarray, pad: int, name: str, min_alpha: int = 4) -> Box:
+    """Box around the pixels of full-canvas layer `name` with alpha above `min_alpha`,
+    padded and kept on the canvas."""
+    ys, xs = np.where(rgba[:, :, 3] > min_alpha)
+    if len(xs) == 0:
+        raise ValueError(f"Layer {name} has no visible pixels")
+    h, w = rgba.shape[:2]
+    return (max(0, int(xs.min()) - pad), max(0, int(ys.min()) - pad),
+            min(w, int(xs.max()) + 1 + pad), min(h, int(ys.max()) + 1 + pad))
+
+
+def reframe(crop: np.ndarray, src: Box, dst: Box) -> np.ndarray:
+    """Place an RGBA crop taken at `src` into a transparent canvas covering `dst`."""
+    out = np.zeros((dst[3] - dst[1], dst[2] - dst[0], 4), np.uint8)
+    sx0, sy0 = max(src[0], dst[0]), max(src[1], dst[1])
+    sx1, sy1 = min(src[2], dst[2]), min(src[3], dst[3])
+    out[sy0 - dst[1]:sy1 - dst[1], sx0 - dst[0]:sx1 - dst[0]] = crop[sy0 - src[1]:sy1 - src[1], sx0 - src[0]:sx1 - src[0]]
+    return out
 
 
 def make_checkerboard(w: int, h: int, tile: int = 16) -> np.ndarray:

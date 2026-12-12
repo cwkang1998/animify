@@ -8,7 +8,8 @@ import { createBackgroundPlaneMaterial } from './shaders';
 
 const { clamp, lerp, degToRad } = THREE.MathUtils;
 
-export type CameraPreset = 'stage' | 'closeup' | 'exploded';
+export const CAMERA_PRESETS = ['stage', 'closeup', 'exploded'] as const;
+export type CameraPreset = (typeof CAMERA_PRESETS)[number];
 
 const CAM_FOV = 36;
 /** The stage camera's rest position: centred, looking down -z at the scene. */
@@ -366,6 +367,15 @@ export class Live2DStage {
 
   public setWireframe(enabled: boolean): void {
     this.wireframe = enabled;
+  }
+
+  /** True when the character's rig has a mouth to talk with. */
+  public get canTalk(): boolean {
+    return this.rig.canTalk;
+  }
+
+  public setTalking(on: boolean): void {
+    this.rig.setTalking(on);
   }
 
   public triggerWindGust(): void {

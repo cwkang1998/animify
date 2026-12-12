@@ -71,8 +71,8 @@ export class DeformableLayer {
     segX: number;
     segY: number;
     material: THREE.ShaderMaterial;
-    wireColor?: number;
-    renderOrder?: number;
+    wireColor: number;
+    renderOrder: number;
   }) {
     this.id = opts.id;
     this.width = opts.width;
@@ -107,18 +107,16 @@ export class DeformableLayer {
     // Deformation moves vertices outside the rest bounds that culling would test.
     this.mesh.frustumCulled = false;
     this.mesh.position.set(this.restX, this.restY, this.restZ);
-    if (opts.renderOrder !== undefined) {
-      this.mesh.renderOrder = opts.renderOrder;
-    }
+    this.mesh.renderOrder = opts.renderOrder;
 
     // The wireframe overlay shares the geometry, so it follows every deformation.
     const colorMap = opts.material.uniforms.uMap.value as THREE.Texture;
-    const wireMat = createDeformableWireframeMaterial(colorMap, opts.wireColor ?? 0x79e2ff);
+    const wireMat = createDeformableWireframeMaterial(colorMap, opts.wireColor);
     this.wireMesh = new THREE.Mesh(this.geometry, wireMat);
     this.wireMesh.frustumCulled = false;
     this.wireMesh.visible = false;
     this.wireMesh.position.z = 0.0012;
-    this.wireMesh.renderOrder = (opts.renderOrder ?? 0) + 100;
+    this.wireMesh.renderOrder = opts.renderOrder + 100;
     this.mesh.add(this.wireMesh);
   }
 
@@ -128,9 +126,7 @@ export class DeformableLayer {
   }
 
   public setOpacity(alpha: number): void {
-    if (this.material.uniforms.uOpacity) {
-      this.material.uniforms.uOpacity.value = alpha;
-    }
+    this.material.uniforms.uOpacity.value = alpha;
     this.mesh.visible = alpha > 0.004;
   }
 

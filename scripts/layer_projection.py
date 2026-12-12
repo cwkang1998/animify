@@ -23,6 +23,7 @@ from typing import Dict, List, Tuple
 import numpy as np
 
 from imaging import (
+    Box,
     close_mask,
     convex_hull,
     color_to_alpha,
@@ -35,12 +36,11 @@ from imaging import (
     label_components,
     largest_component,
     luminance,
+    reframe,
     saturation,
     to_rgba,
     unmix,
 )
-
-Box = Tuple[int, int, int, int]  # x0, y0, x1, y1 (exclusive)
 
 # Line art: pixels darker than this luminance are drawn lines (lashes, outlines).
 DARK_LINE_LUM = 80
@@ -452,10 +452,3 @@ def decompose_eye(master_rgb: np.ndarray, skin_rgb: np.ndarray, face: np.ndarray
     return EyeLayers(box=box, drawn=taken, **framed)
 
 
-def reframe(crop: np.ndarray, src: Box, dst: Box) -> np.ndarray:
-    """Place an RGBA crop taken at `src` into a transparent canvas covering `dst`."""
-    out = np.zeros((dst[3] - dst[1], dst[2] - dst[0], 4), np.uint8)
-    sx0, sy0 = max(src[0], dst[0]), max(src[1], dst[1])
-    sx1, sy1 = min(src[2], dst[2]), min(src[3], dst[3])
-    out[sy0 - dst[1]:sy1 - dst[1], sx0 - dst[0]:sx1 - dst[0]] = crop[sy0 - src[1]:sy1 - src[1], sx0 - src[0]:sx1 - src[0]]
-    return out

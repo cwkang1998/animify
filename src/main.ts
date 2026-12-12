@@ -1,7 +1,6 @@
 import './style.css';
-import { Live2DStage, type CameraPreset } from './stage';
+import { CAMERA_PRESETS, Live2DStage, type CameraPreset } from './stage';
 
-const PRESETS: CameraPreset[] = ['stage', 'closeup', 'exploded'];
 const HINT_TIMEOUT_MS = 9000;
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -70,6 +69,17 @@ async function bootstrap(params: URLSearchParams, onProgress: (loaded: number, t
   wireBtn.addEventListener('click', toggleWire);
   byId('btn-gust').addEventListener('click', () => stage.triggerWindGust());
 
+  // Talking, for characters whose rig has a mouth.
+  const talkBtn = byId<HTMLButtonElement>('btn-talk');
+  talkBtn.hidden = !stage.canTalk;
+  const setTalk = (on: boolean) => {
+    if (!stage.canTalk) return;
+    stage.setTalking(on);
+    talkBtn.setAttribute('aria-pressed', String(on));
+  };
+  const toggleTalk = () => setTalk(talkBtn.getAttribute('aria-pressed') !== 'true');
+  talkBtn.addEventListener('click', toggleTalk);
+
   // Walking: A/D or arrow keys, the on-screen walk buttons, or ?autowalk=.
   // Each source holds its own direction; keys and buttons win over autowalk.
   const held = new Map<string, number>();
@@ -116,9 +126,10 @@ async function bootstrap(params: URLSearchParams, onProgress: (loaded: number, t
     }
     if (e.repeat) return;
     const presetIdx = ['1', '2', '3'].indexOf(key);
-    if (presetIdx >= 0) activatePreset(PRESETS[presetIdx]);
+    if (presetIdx >= 0) activatePreset(CAMERA_PRESETS[presetIdx]);
     else if (key === 'w') toggleWire();
     else if (key === 'g') stage.triggerWindGust();
+    else if (key === 't') toggleTalk();
   });
   window.addEventListener('keyup', (e) => release(`key:${e.key.toLowerCase()}`));
   // A key released while the window is in the background never sends keyup.
@@ -141,11 +152,12 @@ async function bootstrap(params: URLSearchParams, onProgress: (loaded: number, t
   // an instant closeup frames her where she stands.
   const walkX = parseNumber(params.get('walk'));
   if (walkX !== null) stage.setWalkPosition(walkX);
-  const preset = params.get('preset') as CameraPreset | null;
-  if (preset && PRESETS.includes(preset)) activatePreset(preset, true);
+  const preset = CAMERA_PRESETS.find((p) => p === params.get('preset'));
+  if (preset) activatePreset(preset, true);
   const expr = params.get('expr');
   if (expr && stage.expressions.some((e) => e.name === expr)) activateExpr(expr, true);
   if (params.get('wireframe') === '1') setWire(true);
+  if (params.get('talk') === '1') setTalk(true);
   const gaze = parsePair(params.get('gaze'));
   if (gaze) stage.lockGaze(gaze[0], gaze[1]);
   autoWalk = Math.sign(parseNumber(params.get('autowalk')) ?? 0);
