@@ -1,3 +1,5 @@
+const SPRING_SUBSTEP_RATE = 120;
+
 /** A damped spring, used for everything that swings: hair, ears, ribbons, skirt. */
 export class Spring1D {
   public value = 0;
@@ -9,10 +11,15 @@ export class Spring1D {
   ) {}
 
   public step(target: number, dt: number, impulse = 0): number {
+    // Fixed substeps of at most 1/120 s, so a swing looks the same at 60 and 144 fps.
     const clampedDt = Math.min(dt, 0.04);
-    const force = (target - this.value) * this.stiffness - this.velocity * this.damping + impulse;
-    this.velocity += force * clampedDt;
-    this.value += this.velocity * clampedDt;
+    const steps = Math.max(1, Math.ceil(clampedDt * SPRING_SUBSTEP_RATE - 1e-9));
+    const h = clampedDt / steps;
+    for (let i = 0; i < steps; i++) {
+      const force = (target - this.value) * this.stiffness - this.velocity * this.damping + impulse;
+      this.velocity += force * h;
+      this.value += this.velocity * h;
+    }
     return this.value;
   }
 }
@@ -65,4 +72,15 @@ export class WindField {
       gust: this.gustStrength,
     };
   }
+}
+
+/**
+ * One step of a critically damped spring toward `target`, exact for any dt (so
+ * the motion is the same at 60 and 144 fps). Returns the new position and velocity.
+ */
+export function criticalSpring(x: number, v: number, target: number, omega: number, dt: number): [number, number] {
+  const d = x - target;
+  const e = Math.exp(-omega * dt);
+  const j = (v + omega * d) * dt;
+  return [target + (d + j) * e, (v - omega * j) * e];
 }

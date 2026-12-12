@@ -37,8 +37,12 @@ declare global {
   }
 }
 
-/** Faces are sent to output views at most this often (they ease in between). */
-const FACE_SEND_INTERVAL_MS = 1000 / 60;
+/**
+ * Faces go to output views as each camera frame is tracked; this only stops a
+ * camera faster than 120 fps from flooding the relay. A 60 Hz gate here would
+ * drop frames of a 60 fps camera whenever their spacing jitters under 16.7 ms.
+ */
+const FACE_SEND_INTERVAL_MS = 1000 / 120;
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   const el = document.getElementById(id);

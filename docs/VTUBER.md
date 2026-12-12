@@ -101,6 +101,20 @@ webcam ─► FaceTracker (MediaPipe Face Landmarker: 478 points, 52 blendshapes
 - `src/vtuber/` the studio page (`vtuber.html`) and its output view (`?view=output`).
 - `electron/` the desktop app: windows, camera permission and the local server.
 
+How she moves, borrowing from Live2D and VTube Studio rigs:
+
+- One smoothing stage per channel. The solver's One Euro filters hold a still
+  face steady and open up as soon as it moves (about one camera frame of lag on
+  a brisk turn); the stage then follows each sample through a critically damped
+  spring, which keeps its speed between 30 Hz samples, so motion does not
+  stutter at 60-144 fps. Every tracked frame goes to OBS.
+- Turns, nods and tilts ease into the ends of their range instead of stopping.
+- The head tilts about the chin, and the neck's top rides with it.
+- The upper body leans and turns after the head at about a third of its range,
+  with a slow idle sway; hair, ears, the bow and the scarf swing with head moves.
+- Parts hanging off the head turn as one piece, and the open mouth grows by
+  shape rather than fading in over the closed one.
+
 MediaPipe's model (`public/models/face_landmarker.task`, Apache 2.0) is committed;
 its WebAssembly is copied from `node_modules` into `public/mediapipe/` on each
 `vite` start or build.
@@ -114,8 +128,9 @@ its WebAssembly is copied from `node_modules` into `public/mediapipe/` on each
    local relay with true transparency, frameless output window for Window Capture.
 3. **More expressive face:** separate left and right eyes (winks), vowel mouth
    shapes (A I U E O) from the mouth blendshapes, microphone lip sync as a fallback
-   when the mouth is hidden, body sway and lean from head position, eyes that
-   follow the camera when you look at it.
+   when the mouth is hidden, body lean from head position (leaning sideways
+   without tilting), multi-segment hair chains, eyes that follow the camera when
+   you look at it.
 4. **Performance controls:** expression hotkeys that work while OBS has focus
    (global shortcuts), toggles such as blush or tears, auto-idle when you leave,
    per-character tuning presets, a character picker that lists everything the

@@ -137,6 +137,9 @@
    "speed": 7.5,
    "amp": 0.06,
    "gate": "catchlightBoost"
+  },
+  "bodySway": {
+   "speed": 0.55
   }
  },
  "springs": {
@@ -146,10 +149,11 @@
    "target": {
     "wind.force": 0.1,
     "walk.vel": -0.14,
-    "head.roll": -0.16
+    "head.roll": -0.16,
+    "body.roll": -0.2
    },
    "impulse": {
-    "head.yawVel": -0.045
+    "head.yawVel": -0.3
    }
   },
   "backHairY": {
@@ -158,6 +162,9 @@
    "target": {
     "walk.bob": -0.8,
     "wind.turbulence": 0.008
+   },
+   "impulse": {
+    "head.pitchVel": 0.14
    }
   },
   "sideLockLeft": {
@@ -166,11 +173,12 @@
    "target": {
     "wind.force": 0.075,
     "walk.vel": -0.11,
-    "head.roll": -0.18
+    "head.roll": -0.18,
+    "body.roll": -0.25
    },
    "impulse": {
-    "head.yawVel": -0.035,
-    "head.rollVel": -0.12
+    "head.yawVel": -0.22,
+    "head.rollVel": -0.16
    }
   },
   "sideLockRight": {
@@ -179,11 +187,12 @@
    "target": {
     "wind.force": 0.075,
     "walk.vel": -0.11,
-    "head.roll": -0.18
+    "head.roll": -0.18,
+    "body.roll": -0.25
    },
    "impulse": {
-    "head.yawVel": -0.035,
-    "head.rollVel": -0.12
+    "head.yawVel": -0.22,
+    "head.rollVel": -0.16
    }
   },
   "bangs": {
@@ -194,7 +203,7 @@
     "walk.vel": -0.045
    },
    "impulse": {
-    "head.yawVel": -0.02
+    "head.yawVel": -0.1
    }
   },
   "earLeft": {
@@ -206,7 +215,8 @@
    },
    "impulse": {
     "twitch.earLeft": 1,
-    "head.rollVel": -0.25
+    "head.rollVel": -0.25,
+    "head.pitchVel": -0.3
    }
   },
   "earRight": {
@@ -218,7 +228,8 @@
    },
    "impulse": {
     "twitch.earRight": 1,
-    "head.rollVel": -0.25
+    "head.rollVel": -0.25,
+    "head.pitchVel": 0.3
    }
   },
   "bow": {
@@ -229,7 +240,8 @@
     "head.roll": -0.12
    },
    "impulse": {
-    "twitch.earLeft": 0.4
+    "twitch.earLeft": 0.4,
+    "head.yawVel": -0.12
    }
   },
   "scarfTail": {
@@ -240,7 +252,7 @@
     "walk.vel": -0.16
    },
    "impulse": {
-    "head.yawVel": -0.03
+    "head.yawVel": -0.12
    }
   },
   "skirt": {
@@ -258,6 +270,21 @@
    "target": {
     "pointer.x": 0.035,
     "walk.vel": -0.08
+   }
+  },
+  "bodyLean": {
+   "stiffness": 80,
+   "damping": 14,
+   "target": {
+    "head.roll": 0.22,
+    "osc.bodySway": 0.012
+   }
+  },
+  "bodyTurn": {
+   "stiffness": 80,
+   "damping": 14,
+   "target": {
+    "head.yaw": 0.4
    }
   }
  },
@@ -372,6 +399,15 @@
    "shyHunch": -0.018
   }
  },
+ "body": {
+  "roll": {
+   "spring.bodyLean": 1
+  },
+  "yaw": {
+   "spring.bodyTurn": 1
+  },
+  "turn": 0.04
+ },
  "roles": {
   "back_hair": {
    "attach": "head",
@@ -384,6 +420,7 @@
     32
    ],
    "depthBias": -0.25,
+   "turnRigid": true,
    "rollFactor": 0.42,
    "wireColor": "#ffa870",
    "deformers": [
@@ -787,18 +824,6 @@
    "deformers": [
     {
      "type": "field",
-     "mask": {
-      "fn": "ramp",
-      "axis": "v",
-      "from": 1,
-      "to": 0
-     },
-     "x": {
-      "head.yaw": 0.014
-     }
-    },
-    {
-     "type": "field",
      "mask": [
       "u",
       "bell"
@@ -842,28 +867,14 @@
    "wireColor": "#88d8ff",
    "offset": {
     "x": {
-     "spring.bodyTilt": 0.07,
-     "head.yaw": 0.005
+     "spring.bodyTilt": 0.07
     },
     "y": {
      "osc.breath": 0.005,
      "shyHunch": -0.01
     }
    },
-   "deformers": [
-    {
-     "type": "field",
-     "mask": {
-      "fn": "ramp",
-      "axis": "v",
-      "from": 1,
-      "to": 0
-     },
-     "x": {
-      "head.yaw": 0.008
-     }
-    }
-   ]
+   "deformers": []
   },
   "scarf_wrap": {
    "attach": "body",
@@ -878,8 +889,7 @@
    "wireColor": "#ffb388",
    "offset": {
     "x": {
-     "spring.bodyTilt": 0.075,
-     "head.yaw": 0.009
+     "spring.bodyTilt": 0.075
     },
     "y": {
      "osc.breath": 0.006,
@@ -887,18 +897,6 @@
     }
    },
    "deformers": [
-    {
-     "type": "field",
-     "mask": {
-      "fn": "ramp",
-      "axis": "v",
-      "from": 2,
-      "to": 0
-     },
-     "x": {
-      "head.yaw": 0.012
-     }
-    },
     {
      "type": "field",
      "mask": "arch",
@@ -921,8 +919,7 @@
    "wireColor": "#ff9f68",
    "offset": {
     "x": {
-     "spring.bodyTilt": 0.075,
-     "head.yaw": 0.012
+     "spring.bodyTilt": 0.075
     },
     "y": {
      "osc.breath": 0.006,
@@ -985,6 +982,7 @@
     18
    ],
    "depthBias": -0.15,
+   "turnRigid": true,
    "wireColor": "#88d8ff",
    "deformers": [
     {
@@ -1029,6 +1027,7 @@
     18
    ],
    "depthBias": -0.15,
+   "turnRigid": true,
    "wireColor": "#88d8ff",
    "deformers": [
     {
@@ -1251,7 +1250,7 @@
    "wireColor": "#ff7788",
    "opacity": {
     "mouthNeutral": 1,
-    "talk.open": -1
+    "mouthOpen": -2
    }
   },
   "mouth_open": {
@@ -1259,8 +1258,7 @@
    "depthBias": 0.04,
    "wireColor": "#ff7788",
    "opacity": {
-    "mouthOpen": 1,
-    "talk.open": 1
+    "mouthOpen": 3
    },
    "deformers": [
     {
@@ -1280,8 +1278,8 @@
       "to": 0.9
      },
      "y": {
-      "talk.active": 0.45,
-      "talk.open": -0.45
+      "const": 0.45,
+      "mouthOpen": -0.45
      },
      "scale": "height"
     }
@@ -1293,7 +1291,7 @@
    "wireColor": "#ff7788",
    "opacity": {
     "mouthCat": 1,
-    "talk.open": -1
+    "mouthOpen": -2
    }
   },
   "side_lock_left": {
@@ -1307,6 +1305,7 @@
     24
    ],
    "depthBias": 0.14,
+   "turnRigid": true,
    "wireColor": "#ffb878",
    "deformers": [
     {
@@ -1357,6 +1356,7 @@
     24
    ],
    "depthBias": 0.14,
+   "turnRigid": true,
    "wireColor": "#ffb878",
    "deformers": [
     {
@@ -1460,6 +1460,7 @@
     16
    ],
    "depthBias": 0.24,
+   "turnRigid": true,
    "wireColor": "#ff5566",
    "deformers": [
     {

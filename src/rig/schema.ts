@@ -88,6 +88,13 @@ export interface RoleRig {
    * away from the neck however far the head turns, nods or tilts.
    */
   followHead?: MaskSpec;
+  /**
+   * Head layers only: turn the whole layer by the head turn at its pivot rather
+   * than point by point on the head's surface. For parts that hang off the head
+   * (side locks, ears, a bow, back hair), whose far ends would otherwise stay
+   * pinned while their roots slide; their springs supply the lag instead.
+   */
+  turnRigid?: boolean;
   offset?: { x?: Linear; y?: Linear; z?: Linear };
   rotation?: Linear;
   /** Clamped to 0..1. Omitted means always opaque. */
@@ -178,6 +185,16 @@ export interface RigTemplate {
     blink: { interval: [number, number]; first: number; duration: number; doubleChance: number };
   };
   root: { y: Linear };
+  /**
+   * The upper body following the head, as in Live2D's BodyAngle params: above
+   * the hips the body leans by `roll` radians (about the hips) and turns by
+   * `yaw` (the shoulders shift sideways by `turn` world units at yaw 1), both
+   * fading in from the hips up to the top of the torso, so the head, neck,
+   * shoulders and arms bend as one. Drive them from springs on the head's pose
+   * so the body follows a little later than the head. Needs a `torso` layer to
+   * find the hips; without the section (or the layer) the body stays put.
+   */
+  body?: { roll: Linear; yaw: Linear; turn: number };
   /**
    * The mouth that talking and a tracked face drive. Both set how open it is: the
    * open param takes that, and the closed params share what is left in proportion

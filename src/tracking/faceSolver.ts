@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { FaceDrive } from '../rig/faceDrive';
+import { softLimit, type FaceDrive } from '../rig/faceDrive';
 import type { RawFace } from './faceTracker';
 import { OneEuroFilter } from './oneEuro';
 import { RestPoseLearner } from './restPose';
@@ -234,8 +234,9 @@ export class FaceSolver {
 
     // Head. In the mirror, turning to your right turns her toward screen right,
     // which is image left in the unmirrored camera.
-    out.yaw = clamp(this.head.yaw.filter(((m.yaw - c.yaw) * flip) / degToRad(s.yawRange), dt), -1, 1);
-    out.pitch = clamp(this.head.pitch.filter((m.pitch - c.pitch) / degToRad(s.pitchRange), dt), -1, 1);
+    // Past the range the head eases into its limit rather than stopping dead.
+    out.yaw = clamp(this.head.yaw.filter(softLimit(((m.yaw - c.yaw) * flip) / degToRad(s.yawRange), 1), dt), -1, 1);
+    out.pitch = clamp(this.head.pitch.filter(softLimit((m.pitch - c.pitch) / degToRad(s.pitchRange), 1), dt), -1, 1);
     out.roll = this.head.roll.filter((m.roll - c.roll) * flip * s.rollGain, dt);
 
     // Eyes: open at rest, shut at eyeCloseAt, a little wider than rest on eyeWide.
@@ -257,19 +258,29 @@ export class FaceSolver {
     out.gazeY = clamp(this.features.gazeY.filter((m.gazeY - c.gazeY) * gazeGain, dt), -1, 1);
   }
 
-  /** Smoothing moves the filters' resting cutoff: the head smooths more than the eyes and mouth. */
+  /**
+   * Smoothing moves the filters' resting cutoff. A low resting cutoff holds a
+   * still face steady; a high beta opens the filter up as soon as the face moves,
+   * so turns do not lag (One Euro's intended tuning). Betas are per unit of each
+   * channel: yaw and pitch run -1..1, roll is in radians (about a third of that).
+   */
   private tuneFilters(): void {
     const sm = clamp(this.settings.smoothing, 0, 1);
-    const headCutoff = lerp(5, 0.35, sm);
-    const featureCutoff = lerp(12, 2, sm);
-    for (const f of Object.values(this.head)) {
-      f.minCutoff = headCutoff;
-      f.beta = 0.6;
-    }
-    for (const f of Object.values(this.features)) {
-      f.minCutoff = featureCutoff;
-      f.beta = 1.2;
-    }
+    const tune = (f: OneEuroFilter, fast: number, smooth: number, beta: number) => {
+      f.minCutoff = lerp(fast, smooth, sm);
+      f.beta = beta;
+    };
+    tune(this.head.yaw, 2.5, 0.5, 4);
+    tune(this.head.pitch, 2.5, 0.5, 4);
+    tune(this.head.roll, 2.5, 0.5, 12);
+    const f = this.features;
+    tune(f.eye, 14, 4, 3);
+    tune(f.mouth, 8, 2, 3);
+    // Brows and smile pick up crosstalk from blinks and talking: hold them steadier.
+    tune(f.smile, 3, 0.8, 1);
+    tune(f.brow, 3, 0.8, 1);
+    tune(f.gazeX, 3, 0.8, 2);
+    tune(f.gazeY, 3, 0.8, 2);
   }
 
   private resetFilters(): void {

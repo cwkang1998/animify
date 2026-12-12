@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { DeformableLayer } from './deformableMesh';
-import { WindField, type WindSample } from './physics';
+import { criticalSpring, WindField, type WindSample } from './physics';
 import { CharacterRig } from './rig/characterRig';
 import { NEUTRAL_FACE, type FaceDrive } from './rig/faceDrive';
 import type { CharacterManifest, RigTemplate, SceneManifest } from './rig/schema';
@@ -44,15 +44,42 @@ const STAGE_DRIFT_ASPECT_MARGIN = 0.1;
 /** Closeup view: head-and-shoulders framing, with a slight pointer drift. */
 const CLOSEUP_CAM_Z = 1.06;
 const CLOSEUP_LOOK_Z = 0.02;
-const CLOSEUP_HEAD_OFFSET_Y = 0.03;
+/** Where the closeup looks, below the middle of her head. */
+const CLOSEUP_HEAD_OFFSET_Y = -0.05;
 const CLOSEUP_POINTER_DRIFT = new THREE.Vector2(0.035, 0.02);
 
 /** Bust view (streaming): a fixed head-to-waist shot, centred on her. */
 const BUST_CAM_Z = 1.38;
+/** The bust view looks this far below the middle of her head, plus BUST_LOOK_BELOW_HEAD / zoom. */
+const BUST_LOOK_BELOW_CENTER = 0.08;
 const BUST_LOOK_BELOW_HEAD = 0.07;
 
-/** A tracked face eases toward each new sample at this rate, so 30 Hz tracking draws smoothly at 60 fps. */
-const FACE_RATE = 28;
+/**
+ * A tracked face follows each new sample through a critically damped spring per
+ * channel. Unlike a plain chase, a spring keeps its velocity between samples, so
+ * 30 Hz tracking draws without a 30 Hz stutter at 60-144 fps. Values are the
+ * spring's angular frequency (rad/s); it trails a steady move by 2 / omega.
+ */
+const FACE_OMEGA = {
+  head: 34,
+  /** Blinks and the mouth need to be quick. */
+  fast: 60,
+  /** Brows and smile twitch with blinks in the tracker; they settle slower. */
+  slow: 22,
+  weight: 12,
+};
+const FACE_CHANNELS: Array<[keyof FaceDrive, number]> = [
+  ['weight', FACE_OMEGA.weight],
+  ['yaw', FACE_OMEGA.head],
+  ['pitch', FACE_OMEGA.head],
+  ['roll', FACE_OMEGA.head],
+  ['eyeOpen', FACE_OMEGA.fast],
+  ['mouthOpen', FACE_OMEGA.fast],
+  ['smile', FACE_OMEGA.slow],
+  ['browRaise', FACE_OMEGA.slow],
+  ['gazeX', FACE_OMEGA.fast],
+  ['gazeY', FACE_OMEGA.fast],
+];
 const STAGE_BACKGROUND = 0x161a24;
 
 /** Layers view: a three-quarter orbit that shows the layers fanned out in depth. */
@@ -151,6 +178,7 @@ export class Live2DStage {
 
   private faceTarget: FaceDrive = { ...NEUTRAL_FACE };
   private readonly face: FaceDrive = { ...NEUTRAL_FACE };
+  private readonly faceVel: FaceDrive = { ...NEUTRAL_FACE, eyeOpen: 0 };
   private framing: BustFraming = { zoom: 1, offsetY: 0 };
   private backdrop: Backdrop = { kind: 'scene' };
 
@@ -511,19 +539,16 @@ export class Live2DStage {
   };
 
   private easeFace(dt: number): void {
-    const k = 1 - Math.exp(-FACE_RATE * dt);
-    const f = this.face;
-    const t = this.faceTarget;
-    f.weight = lerp(f.weight, t.weight, k);
-    f.yaw = lerp(f.yaw, t.yaw, k);
-    f.pitch = lerp(f.pitch, t.pitch, k);
-    f.roll = lerp(f.roll, t.roll, k);
-    f.eyeOpen = lerp(f.eyeOpen, t.eyeOpen, k);
-    f.mouthOpen = lerp(f.mouthOpen, t.mouthOpen, k);
-    f.smile = lerp(f.smile, t.smile, k);
-    f.browRaise = lerp(f.browRaise, t.browRaise, k);
-    f.gazeX = lerp(f.gazeX, t.gazeX, k);
-    f.gazeY = lerp(f.gazeY, t.gazeY, k);
+    for (const [key, omega] of FACE_CHANNELS) {
+      const [x, v] = criticalSpring(this.face[key], this.faceVel[key], this.faceTarget[key], omega, dt);
+      this.face[key] = x;
+      this.faceVel[key] = v;
+    }
+    // While no face drives her, settle the features at rest for the next face.
+    if (this.face.weight < 1e-3 && this.faceTarget.weight === 0) {
+      Object.assign(this.face, NEUTRAL_FACE, { weight: this.face.weight });
+      Object.assign(this.faceVel, NEUTRAL_FACE, { eyeOpen: 0, weight: this.faceVel.weight });
+    }
   }
 
   /** Background planes blur in closeups and sway in the wind where their swayMask allows. */
@@ -578,7 +603,7 @@ export class Live2DStage {
       this.camTargetPos.set(x, STAGE_CAM_Y + y, STAGE_CAM_Z);
       this.camTargetLook.set(x * STAGE_LOOK_FOLLOW.x, STAGE_CAM_Y + y * STAGE_LOOK_FOLLOW.y, 0);
     } else if (this.preset === 'closeup') {
-      const headY = this.rig.headPivot.y + this.rig.rootY + CLOSEUP_HEAD_OFFSET_Y;
+      const headY = this.rig.headCenter.y + this.rig.rootY + CLOSEUP_HEAD_OFFSET_Y;
       this.camTargetPos.set(
         walkX + px * CLOSEUP_POINTER_DRIFT.x,
         headY + py * CLOSEUP_POINTER_DRIFT.y,
@@ -586,7 +611,7 @@ export class Live2DStage {
       );
       this.camTargetLook.set(walkX, headY, CLOSEUP_LOOK_Z);
     } else if (this.preset === 'bust') {
-      const headY = this.rig.headPivot.y + this.rig.rootY;
+      const headY = this.rig.headCenter.y + this.rig.rootY - BUST_LOOK_BELOW_CENTER;
       const camZ = BUST_CAM_Z / this.framing.zoom;
       // offsetY 1 moves her up by a third of the frame height.
       const viewHeight = 2 * camZ * Math.tan(degToRad(CAM_FOV / 2));
@@ -623,3 +648,4 @@ async function loadTextureWithRetry(url: string): Promise<THREE.Texture> {
     }
   }
 }
+

@@ -40,6 +40,8 @@ export class FaceTracker {
   private running = false;
   private lastVideoTime = -1;
   private lastTimestamp = 0;
+  /** performance.now() minus the frame's media time, in ms, once anchored. */
+  private mediaOffset: number | null = null;
   private frameTimes: number[] = [];
   private lastDetectMs = 0;
   private loopHandle = 0;
@@ -99,6 +101,7 @@ export class FaceTracker {
   }
 
   public stop(): void {
+    this.mediaOffset = null;
     this.running = false;
     cancelAnimationFrame(this.loopHandle);
     this.stream?.getTracks().forEach((t) => t.stop());
@@ -139,13 +142,26 @@ export class FaceTracker {
   private scheduleNext(): void {
     if (!this.running) return;
     const v = this.video as HTMLVideoElement & {
-      requestVideoFrameCallback?: (cb: () => void) => number;
+      requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime?: number }) => void) => number;
     };
-    if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(() => this.tick());
+    if (v.requestVideoFrameCallback) v.requestVideoFrameCallback((_now, meta) => this.tick(meta.mediaTime));
     else this.loopHandle = requestAnimationFrame(() => this.tick());
   }
 
-  private tick(): void {
+  /**
+   * The frame's capture-paced time on the performance.now() clock: its media time
+   * plus an offset anchored on the first frame. Re-anchors if the two drift apart
+   * (a stall, a skipped stretch of video).
+   */
+  private frameClock(mediaTime: number | undefined, now: number): number {
+    if (mediaTime === undefined || !Number.isFinite(mediaTime)) return now;
+    const media = mediaTime * 1000;
+    if (this.mediaOffset === null || Math.abs(media + this.mediaOffset - now) > 250) this.mediaOffset = now - media;
+    return media + this.mediaOffset;
+  }
+
+  /** @param mediaTime The frame's presentation time in seconds, when the browser gives it. */
+  private tick(mediaTime?: number): void {
     if (!this.running || !this.landmarker) return;
     const video = this.video;
     if (video.readyState >= 2 && video.currentTime !== this.lastVideoTime) {
@@ -163,7 +179,10 @@ export class FaceTracker {
       this.lastDetectMs = performance.now() - t0;
       this.frameTimes.push(now);
       if (this.frameTimes.length > 30) this.frameTimes.shift();
-      this.onFrame(result ? toRawFace(result) : null, now);
+      // The solver's filters want the spacing of the frames as captured, which the
+      // frame's own timestamp gives; when this callback ran jitters with the event loop.
+      const frameTime = this.frameClock(mediaTime, now);
+      this.onFrame(result ? toRawFace(result) : null, frameTime);
     }
     this.scheduleNext();
   }

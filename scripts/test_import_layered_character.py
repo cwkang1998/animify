@@ -31,7 +31,7 @@ TEMPLATE = REPO / "public" / "rig_templates" / "anime_humanoid.json"
 # The manifest layout the importer promises.
 TRIM_MARGIN = 8
 LAYER_PAD = 4
-HEAD_PIVOT_DOWN = 0.77
+HEAD_PIVOT_DOWN = 0.92
 Z_RANGE = (-0.25, 0.25)
 
 Box = Tuple[int, int, int, int]

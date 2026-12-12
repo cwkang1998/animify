@@ -4,7 +4,7 @@ import type { WindSample } from '../physics';
 import { Spring1D } from '../physics';
 import { createClippedIrisMaterial, createDeformableLayerMaterial } from '../shaders';
 import { bakeMask, compileDeformer, type CompiledDeformer } from './deformers';
-import { applyFaceToBrows, blendBlink, publishFaceSignals, type FaceDrive } from './faceDrive';
+import { applyFaceToBrows, blendBlink, publishFaceSignals, softLimit, type FaceDrive } from './faceDrive';
 import type { CharacterManifest, ExpressionSpec, RigTemplate, RoleRig } from './schema';
 import { CompiledLinear, SignalTable } from './signals';
 import { Talker } from './talk';
@@ -57,9 +57,16 @@ const DOUBLE_BLINK_GAP = 0.14;
 
 /**
  * How far the front of the head travels at full yaw / pitch, as a fraction of the
- * head's radius. Points nearer the outline travel less, so the face rounds away.
+ * head's radius (the sine of the turn on its ellipsoid). Each point turns on the
+ * ellipsoid rather than sliding: the middle of the face travels furthest, the
+ * side turning away bunches up and the side turning in spreads out.
  */
-const HEAD_TURN = { x: 0.23, y: 0.12 };
+const HEAD_TURN = { x: 0.28, y: 0.17 };
+/**
+ * Anime faces narrow on the side turning away more than a round head would: at
+ * full yaw the far half of the outline draws in by this fraction of the radius.
+ */
+const HEAD_FAR_PULL = 0.05;
 /** The head ellipse defaults to the head_base layer's box, enlarged by this. */
 const HEAD_ELLIPSE_MARGIN = 1.08;
 /** Softens the head surface's rim so layers that cross the outline bend smoothly. */
@@ -95,14 +102,19 @@ interface RigLayer {
   /** The layer's pivot at rest, in the rig group's space. */
   pivotX: number;
   pivotY: number;
-  /** Per vertex: depth on the head surface plus the role's depthBias (head layers only). */
-  turnDepth: Float32Array | null;
+  /**
+   * Head layers: per vertex, where it sits on the head ellipse (x, y in radii)
+   * and its depth there plus the role's depthBias. Null for body layers.
+   */
+  turn: HeadPoints | null;
   rollFactor: number;
   /**
    * Body layers with `followHead`: per vertex, how much it rides with the head,
    * and its depth on the head surface for the turn. Null for every other layer.
    */
-  follow: { weight: Float32Array; depth: Float32Array } | null;
+  follow: { weight: Float32Array; points: HeadPoints } | null;
+  /** Per vertex: how much the upper body's lean and turn move it (1 for head layers). */
+  spine: Float32Array;
   explodeZ: number;
   offsetX: CompiledLinear;
   offsetY: CompiledLinear;
@@ -116,6 +128,13 @@ interface RigLayer {
     bright: CompiledLinear;
   } | null;
   deformers: CompiledDeformer[];
+}
+
+/** Points of a layer placed on the head ellipse, for the head turn. */
+interface HeadPoints {
+  nx: Float32Array;
+  ny: Float32Array;
+  depth: Float32Array;
 }
 
 /** A template's `mouth`, resolved to signal slots. */
@@ -145,6 +164,46 @@ function headEllipseFromLayer(manifest: CharacterManifest): HeadEllipse {
     center: [(x0 + x1) / 2, (y0 + y1) / 2],
     radius: [((x1 - x0) / 2) * HEAD_ELLIPSE_MARGIN, ((y1 - y0) / 2) * HEAD_ELLIPSE_MARGIN],
   };
+}
+
+/**
+ * The head turn at one frame's yaw and pitch: where a point on the head ellipse
+ * moves to, in the head's own frame (before roll). The point turns on the
+ * ellipsoid, so it moves by its depth times the sine of the turn and draws in by
+ * one minus the cosine; the half of the outline turning away draws in further.
+ */
+class HeadTurn {
+  public dx = 0;
+  public dy = 0;
+  private readonly sinX: number;
+  private readonly cosX1: number;
+  private readonly sinY: number;
+  private readonly cosY1: number;
+  private readonly far: number;
+  private readonly farSign: number;
+
+  constructor(
+    yaw: number,
+    pitch: number,
+    private readonly radiusX: number,
+    private readonly radiusY: number
+  ) {
+    const ax = yaw * Math.asin(HEAD_TURN.x);
+    const ay = pitch * Math.asin(HEAD_TURN.y);
+    this.sinX = Math.sin(ax);
+    this.cosX1 = Math.cos(ax) - 1;
+    this.sinY = Math.sin(ay);
+    this.cosY1 = Math.cos(ay) - 1;
+    this.far = HEAD_FAR_PULL * Math.abs(yaw);
+    this.farSign = Math.sign(yaw);
+  }
+
+  /** Sets dx, dy for the point at (nx, ny) radii from the head's centre, at this depth. */
+  public at(nx: number, ny: number, depth: number): void {
+    const farSide = Math.max(0, nx * this.farSign);
+    this.dx = this.radiusX * (depth * this.sinX + nx * this.cosX1 - this.far * farSide * this.farSign);
+    this.dy = this.radiusY * (depth * this.sinY + ny * this.cosY1);
+  }
 }
 
 /**
@@ -224,6 +283,8 @@ export class CharacterRig {
   public readonly group = new THREE.Group();
   /** The head's rotation pivot at rest, in the rig group's space (add walkX / rootY for world). */
   public readonly headPivot = new THREE.Vector2();
+  /** The middle of the head ellipse at rest, in the rig group's space: what the camera frames. */
+  public readonly headCenter = new THREE.Vector2();
   /** Height of the bottom of the drawing (her feet) at rest, in world units. */
   public groundY = 0;
   public readonly name: string;
@@ -263,10 +324,15 @@ export class CharacterRig {
   private readonly gazeY: CompiledLinear;
   private readonly rootYLinear: CompiledLinear;
   private prevHeadYaw = 0;
+  private prevHeadPitch = 0;
   private prevHeadRoll = 0;
   /** Head turn travel at full yaw / pitch, in world units. */
-  private turnScaleX = 0;
-  private turnScaleY = 0;
+  private headRadiusX = 0;
+  private headRadiusY = 0;
+  private readonly bodyRoll: CompiledLinear | null;
+  private readonly bodyYaw: CompiledLinear | null;
+  /** The hips (what the upper body leans about) and the top of the torso, in group space; null without a torso. */
+  private spineBase: { x: number; y: number; top: number } | null = null;
 
   private walkVel = 0;
   private walkPhase = 0;
@@ -334,6 +400,8 @@ export class CharacterRig {
     this.headPitch = new CompiledLinear(sig, rig.head.pitch);
     this.headRoll = new CompiledLinear(sig, rig.head.roll);
     this.headShiftX = new CompiledLinear(sig, rig.head.shift.x);
+    this.bodyRoll = rig.body ? new CompiledLinear(sig, rig.body.roll) : null;
+    this.bodyYaw = rig.body ? new CompiledLinear(sig, rig.body.yaw) : null;
     this.headShiftY = new CompiledLinear(sig, rig.head.shift.y);
     this.gazeX = new CompiledLinear(sig, rig.eyes.gaze.x);
     this.gazeY = new CompiledLinear(sig, rig.eyes.gaze.y);
@@ -407,8 +475,30 @@ export class CharacterRig {
     const headY = worldY(ellipse.center[1]);
     const radiusX = ellipse.radius[0] * pxToWorld;
     const radiusY = ellipse.radius[1] * pxToWorld;
-    this.turnScaleX = HEAD_TURN.x * radiusX;
-    this.turnScaleY = HEAD_TURN.y * radiusY;
+    this.headCenter.set(headX, headY);
+    this.headRadiusX = radiusX;
+    this.headRadiusY = radiusY;
+    const torso = manifest.layers.find((l) => l.role === 'torso');
+    if (torso) {
+      const [tx0, ty0, tx1, ty1] = torso.bbox;
+      this.spineBase = { x: worldX((tx0 + tx1) / 2), y: worldY(ty1), top: worldY(ty0) };
+    }
+    const spineBase = this.spineBase;
+    /** Points of a layer on the head ellipse; a rigid layer's all take its pivot's. */
+    const headPoints = (layer: DeformableLayer, bias: number, rigid: boolean): HeadPoints => {
+      const n = layer.vertexCount;
+      const pts: HeadPoints = { nx: new Float32Array(n), ny: new Float32Array(n), depth: new Float32Array(n) };
+      for (let i = 0; i < n; i++) {
+        const lx = rigid ? layer.pivotLocalX : (layer.uNorm[i] - 0.5) * layer.width;
+        const ly = rigid ? layer.pivotLocalY : (0.5 - layer.vNorm[i]) * layer.height;
+        const nx = (layer.restX + lx - headX) / radiusX;
+        const ny = (layer.restY + ly - headY) / radiusY;
+        pts.nx[i] = nx;
+        pts.ny[i] = ny;
+        pts.depth[i] = headSurfaceDepth(nx, ny) + bias;
+      }
+      return pts;
+    };
 
     const sorted = [...manifest.layers].sort((a, b) => a.z - b.z);
     const unknownRoles = new Set<string>();
@@ -449,28 +539,22 @@ export class CharacterRig {
       this.group.add(layer.mesh);
 
       const isHead = role.attach === 'head';
-      let turnDepth: Float32Array | null = null;
-      if (isHead) {
-        turnDepth = new Float32Array(layer.vertexCount);
-        const bias = role.depthBias ?? 0;
-        for (let i = 0; i < layer.vertexCount; i++) {
-          const nx = (layer.restX + (layer.uNorm[i] - 0.5) * layer.width - headX) / radiusX;
-          const ny = (layer.restY + (0.5 - layer.vNorm[i]) * layer.height - headY) / radiusY;
-          turnDepth[i] = headSurfaceDepth(nx, ny) + bias;
-        }
-      }
+      const turn = isHead ? headPoints(layer, role.depthBias ?? 0, role.turnRigid === true) : null;
 
       let follow: RigLayer['follow'] = null;
       if (!isHead && role.followHead !== undefined) {
         const weight = bakeMask(layer, role.followHead);
-        const depth = new Float32Array(layer.vertexCount);
-        for (let i = 0; i < layer.vertexCount; i++) {
-          weight[i] = clamp(weight[i], 0, 1);
-          const nx = (layer.restX + (layer.uNorm[i] - 0.5) * layer.width - headX) / radiusX;
-          const ny = (layer.restY + (0.5 - layer.vNorm[i]) * layer.height - headY) / radiusY;
-          depth[i] = headSurfaceDepth(nx, ny);
-        }
-        follow = { weight, depth };
+        for (let i = 0; i < layer.vertexCount; i++) weight[i] = clamp(weight[i], 0, 1);
+        follow = { weight, points: headPoints(layer, 0, false) };
+      }
+
+      // The upper body bends from the hips: nothing below them, all of it from
+      // the top of the torso up. A function of rest height alone, so layers that
+      // meet keep meeting. Head layers ride the top of it whole.
+      const spine = new Float32Array(layer.vertexCount);
+      for (let i = 0; i < layer.vertexCount; i++) {
+        const y = layer.restY + (0.5 - layer.vNorm[i]) * layer.height;
+        spine[i] = isHead ? 1 : spineBase ? THREE.MathUtils.smoothstep(y, spineBase.y, spineBase.top) : 0;
       }
 
       const sig = this.signals;
@@ -479,7 +563,8 @@ export class CharacterRig {
         isHead,
         pivotX: layer.restX + layer.pivotLocalX,
         pivotY: layer.restY + layer.pivotLocalY,
-        turnDepth,
+        turn,
+        spine,
         rollFactor: role.rollFactor ?? 1,
         follow,
         explodeZ: EXPLODE_Z_START + (idx / Math.max(sorted.length - 1, 1)) * EXPLODE_Z_SPAN,
@@ -557,20 +642,19 @@ export class CharacterRig {
     // Head pose, and its velocity (which kicks hair and ear springs).
     const faceWeight = clamp(input.face?.weight ?? 0, 0, 1);
     const face = input.face;
-    const headYaw = clamp(this.headYaw.eval() + (face ? face.yaw * faceWeight : 0), -1, 1);
-    const headPitch = clamp(this.headPitch.eval() + (face ? face.pitch * faceWeight : 0), -1, 1);
-    const headRoll = clamp(
-      this.headRoll.eval() + (face ? face.roll * faceWeight : 0),
-      -rig.head.rollLimit,
-      rig.head.rollLimit
-    );
+    // Past the range the head eases into its limit instead of stopping dead.
+    const headYaw = softLimit(this.headYaw.eval() + (face ? face.yaw * faceWeight : 0), 1);
+    const headPitch = softLimit(this.headPitch.eval() + (face ? face.pitch * faceWeight : 0), 1);
+    const headRoll = softLimit(this.headRoll.eval() + (face ? face.roll * faceWeight : 0), rig.head.rollLimit);
     const velDt = Math.max(dt, 1e-3);
     sig.set('head.yaw', headYaw);
     sig.set('head.pitch', headPitch);
     sig.set('head.roll', headRoll);
     sig.set('head.yawVel', (headYaw - this.prevHeadYaw) / velDt);
+    sig.set('head.pitchVel', (headPitch - this.prevHeadPitch) / velDt);
     sig.set('head.rollVel', (headRoll - this.prevHeadRoll) / velDt);
     this.prevHeadYaw = headYaw;
+    this.prevHeadPitch = headPitch;
     this.prevHeadRoll = headRoll;
 
     for (const s of this.springs) {
@@ -682,15 +766,22 @@ export class CharacterRig {
     const headRoll = sig.get('head.roll');
     const rollCos = Math.cos(headRoll);
     const rollSin = Math.sin(headRoll);
-    const turnX = sig.get('head.yaw') * this.turnScaleX;
-    const turnY = sig.get('head.pitch') * this.turnScaleY;
+    const yaw = sig.get('head.yaw');
+    const pitch = sig.get('head.pitch');
+    const turn = new HeadTurn(yaw, pitch, this.headRadiusX, this.headRadiusY);
     const hx = this.headPivot.x;
     const hy = this.headPivot.y;
     const headShiftX = this.headShiftX.eval();
     const headShiftY = this.headShiftY.eval();
-    // The head turn as it lands in the rig group (rolled with the head).
-    const groupTurnX = turnX * rollCos - turnY * rollSin;
-    const groupTurnY = turnX * rollSin + turnY * rollCos;
+
+    // The upper body's lean and turn (Live2D's BodyAngle Z and X).
+    const spineBase = this.spineBase;
+    const bodyRoll = spineBase && this.bodyRoll ? this.bodyRoll.eval() : 0;
+    const bodyShift = spineBase && this.bodyYaw ? this.bodyYaw.eval() * (rig.body?.turn ?? 0) : 0;
+    sig.set('body.roll', bodyRoll);
+    const bendBody = spineBase !== null && (bodyRoll !== 0 || bodyShift !== 0);
+    const baseX = spineBase?.x ?? 0;
+    const baseY = spineBase?.y ?? 0;
 
     for (const rl of this.layers) {
       const layer = rl.layer;
@@ -726,43 +817,62 @@ export class CharacterRig {
         u.uScale.value = (rl.eye.scale?.eval() ?? 1) * (1 + rl.eye.shimmer.eval());
       }
 
-      const turnDepth = rl.turnDepth;
+      const headPts = rl.turn;
       const follow = rl.follow;
-      if (rl.deformers.length === 0 && !turnDepth && !follow) continue;
+      const spine = rl.spine;
+      if (rl.deformers.length === 0 && !headPts && !follow && !bendBody) continue;
       const deformers = rl.deformers;
       for (const d of deformers) d.prepare(input.time);
       // The turn is in the head's frame (rolled with it); deform() works in the
       // mesh's own frame, which is rotated by `angle`.
       const toMesh = headRoll - angle;
-      const localTurnX = turnX * Math.cos(toMesh) - turnY * Math.sin(toMesh);
-      const localTurnY = turnX * Math.sin(toMesh) + turnY * Math.cos(toMesh);
+      const toMeshCos = Math.cos(toMesh);
+      const toMeshSin = Math.sin(toMesh);
       layer.deform((ctx, out) => {
-        for (let i = 0; i < deformers.length; i++) deformers[i].apply(ctx, out);
-        if (turnDepth) {
-          const depth = turnDepth[ctx.index];
-          out.dx += localTurnX * depth;
-          out.dy += localTurnY * depth;
+        const i = ctx.index;
+        for (let k = 0; k < deformers.length; k++) deformers[k].apply(ctx, out);
+        if (headPts) {
+          turn.at(headPts.nx[i], headPts.ny[i], headPts.depth[i]);
+          out.dx += turn.dx * toMeshCos - turn.dy * toMeshSin;
+          out.dy += turn.dx * toMeshSin + turn.dy * toMeshCos;
         }
-        if (follow) {
-          const w = follow.weight[ctx.index];
-          if (w <= 0) return;
-          // Where the vertex is now, in the rig group...
-          const lx = ctx.x + out.dx;
-          const ly = ctx.y + out.dy;
-          const nowX = meshX + lx * cos - ly * sin;
-          const nowY = meshY + lx * sin + ly * cos;
-          // ...and where it would be riding the head: rolled about the head
-          // pivot, shifted, and turned by its depth on the head surface.
+        const w = follow ? follow.weight[i] : 0;
+        const s = spine[i];
+        if (w <= 0 && !(bendBody && s > 0)) return;
+        // Where the vertex is now, in the rig group.
+        const lx = ctx.x + out.dx;
+        const ly = ctx.y + out.dy;
+        const nowX = meshX + lx * cos - ly * sin;
+        const nowY = meshY + lx * sin + ly * cos;
+        let toX = nowX;
+        let toY = nowY;
+        if (follow && w > 0) {
+          // Where it would be riding the head: rolled about the head pivot,
+          // shifted, and turned on the head ellipse.
           const relX = layer.restX + ctx.x - hx;
           const relY = layer.restY + ctx.y - hy;
-          const depth = follow.depth[ctx.index];
-          const headX = hx + relX * rollCos - relY * rollSin + headShiftX + groupTurnX * depth;
-          const headY = hy + relX * rollSin + relY * rollCos + headShiftY + groupTurnY * depth;
-          const gx = (headX - nowX) * w;
-          const gy = (headY - nowY) * w;
-          out.dx += gx * cos + gy * sin;
-          out.dy += -gx * sin + gy * cos;
+          const fp = follow.points;
+          turn.at(fp.nx[i], fp.ny[i], fp.depth[i]);
+          const headX = hx + relX * rollCos - relY * rollSin + headShiftX + turn.dx * rollCos - turn.dy * rollSin;
+          const headY = hy + relX * rollSin + relY * rollCos + headShiftY + turn.dx * rollSin + turn.dy * rollCos;
+          toX += (headX - nowX) * w;
+          toY += (headY - nowY) * w;
         }
+        if (bendBody && s > 0) {
+          // Lean about the hips by the share of the body above them, and shift
+          // with the body's turn.
+          const a = bodyRoll * s;
+          const ac = Math.cos(a);
+          const as = Math.sin(a);
+          const rx = toX - baseX;
+          const ry = toY - baseY;
+          toX = baseX + rx * ac - ry * as + bodyShift * s;
+          toY = baseY + rx * as + ry * ac;
+        }
+        const gx = toX - nowX;
+        const gy = toY - nowY;
+        out.dx += gx * cos + gy * sin;
+        out.dy += -gx * sin + gy * cos;
       });
     }
   }

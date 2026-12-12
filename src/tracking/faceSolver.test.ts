@@ -177,7 +177,38 @@ describe('FaceSolver', () => {
   it('a turn past the configured range is a full turn, not more', () => {
     const s = settled();
     s.hold(0.6, face({ ...REST_POSE, yaw: REST_POSE.yaw! - 70 }));
-    expect(s.last.drive.yaw).toBeCloseTo(1, 6);
+    expect(s.last.drive.yaw).toBeCloseTo(1, 3);
+    expect(s.last.drive.yaw).toBeLessThanOrEqual(1);
+  });
+
+  it('keeps up with a brisk turn', () => {
+    // A steady 60 degrees a second (from rest, toward image left so the mirrored
+    // puppet turns right): the drive should trail the head by about one frame.
+    const s = settled();
+    const readouts = s.hold(0.4, (t) => face({ ...REST_POSE, yaw: REST_POSE.yaw! - 60 * t }));
+    const t = 0.4 - 1 / FPS;
+    const actual = (60 * t) / 32;
+    const lagSeconds = (actual - readouts[readouts.length - 1].drive.yaw) / (60 / 32);
+    expect(lagSeconds).toBeLessThan(0.04);
+    expect(lagSeconds).toBeGreaterThan(-0.01);
+  });
+
+  it('eases into the end of the range instead of stopping dead', () => {
+    // The default range is 32 degrees: 24 is three quarters, 32 the whole range.
+    const at = (deg: number) => {
+      const s = settled();
+      s.hold(0.6, face({ ...REST_POSE, yaw: REST_POSE.yaw! - deg }));
+      return s.last.drive.yaw;
+    };
+    expect(at(16)).toBeCloseTo(0.5, 2);
+    const threeQuarters = at(24);
+    const whole = at(32);
+    const past = at(40);
+    expect(threeQuarters).toBeGreaterThan(0.72);
+    expect(whole).toBeGreaterThan(threeQuarters);
+    expect(whole).toBeLessThan(0.97);
+    expect(past).toBeGreaterThan(whole);
+    expect(past).toBeLessThan(1);
   });
 
   it('looking toward image right moves her eyes toward screen left when mirrored', () => {

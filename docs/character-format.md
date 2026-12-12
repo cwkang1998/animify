@@ -141,6 +141,10 @@ entry of the template's `roles`, which says how layers of that role move:
   point rides with the head, 0 to 1. The template's neck uses it so the part
   tucked under the chin moves with the head and the shoulders stay put, which
   keeps the chin joined to the neck at any turn, nod or tilt.
+- `turnRigid`: for head layers that hang off the head (side locks, ears, a
+  bow, back hair), turn the whole layer by the head turn at its pivot instead
+  of point by point on the head's surface, so the far end follows its root;
+  the layer's springs give the lag.
 - `pivot`, `grid`: defaults for layers of the role.
 - `offset`, `rotation`, `opacity`: movement, rotation and opacity driven by
   signals (see [Rig templates](#rig-templates)).
@@ -268,6 +272,16 @@ defines:
   buttons are built from `expressions`.
 - `oscillators`, `springs`, `twitches`: the moving signals.
 - `head`, `eyes`, `root`: how pointer and walk input become head pose and gaze.
+  The head turns each point on a rounded head (the middle of the face travels
+  furthest and the side turning away bunches up) and eases into the ends of
+  its range rather than stopping dead.
+- `body` (optional): the upper body following the head, like Live2D's
+  BodyAngle params. `roll` leans it about the hips (radians), `yaw` turns it
+  (the shoulders shift by `turn` world units at 1). The bend fades in from the
+  bottom of the `torso` layer to its top, by height alone, so every layer it
+  crosses bends the same way and nothing tears; the head rides the top of it.
+  The template drives both from springs on the head's pose, so the body
+  follows a beat after the head at about a third of its range.
 - `mouth` (optional): the mouth that talking and a tracked face drive; without
   it neither moves the mouth params. `openParam` and `closedParams` name the
   mouth params; `talk` gives the timing as [min, max] ranges: seconds
@@ -290,7 +304,8 @@ defines:
 Every number that drives motion is a weighted sum of named signals, for example
 `{ "wind.force": 0.1, "walk.vel": -0.14, "const": 0.5 }`. The signals are
 `pointer.x/y`, `wind.force/gust/turbulence`,
-`walk.vel/bob/sway/stride/activity`, `head.yaw/pitch/roll/yawVel/rollVel`,
+`walk.vel/bob/sway/stride/activity`, `head.yaw/pitch/roll/yawVel/pitchVel/rollVel`,
+`body.roll`,
 `eye.open/blink/openLid/happyLid`, `talk.open` (how open the talking mouth is,
 0 when not talking), `talk.active` (eases from 0 to 1 as talking starts),
 `osc.<name>`, `spring.<name>`, `twitch.<name>`, and every param. Prefix a

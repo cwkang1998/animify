@@ -308,6 +308,96 @@ describe('a body layer that follows the head', () => {
   });
 });
 
+describe('the upper body following the head', () => {
+  const LEAN = 0.12;
+  // A torso from y 300 to 500, a scarf over most of it, legs below it, and a head above.
+  const LAYERS: LayerMeta[] = [
+    { id: 'legs', file: 'layers/legs.png', bbox: [150, 500, 250, 700], z: 0, role: 'legs' },
+    { id: 'torso', file: 'layers/torso.png', bbox: [120, 300, 280, 500], z: 0.1, role: 'torso' },
+    { id: 'scarf', file: 'layers/scarf.png', bbox: [120, 300, 280, 460], z: 0.2, role: 'scarf' },
+    { id: 'head', file: 'layers/head.png', bbox: [120, 100, 280, 300], z: 0.3, role: 'head' },
+  ];
+  const ROLES: Record<string, RoleRig> = {
+    legs: { grid: [20, 20] },
+    torso: { grid: [20, 20] },
+    scarf: { grid: [20, 16] },
+    head: { attach: 'head', grid: [20, 20] },
+  };
+
+  function lean(): { rest: Record<string, THREE.Vector3[]>; posed: Record<string, THREE.Vector3[]>; rig: CharacterRig } {
+    const template = { ...makeTemplate(ROLES), body: { roll: { const: LEAN }, yaw: {}, turn: 0 } };
+    const textures = new Map(LAYERS.map((l) => [l.id, new THREE.Texture()]));
+    const rig = new CharacterRig(makeManifest(LAYERS), template, textures);
+    const mesh = (name: string) => rig.group.children.find((c) => c.name === name) as THREE.Mesh;
+    const rest: Record<string, THREE.Vector3[]> = {};
+    for (const l of LAYERS) rest[l.id] = worldVertices(rig, mesh(l.id));
+    rig.step(STILL);
+    const posed: Record<string, THREE.Vector3[]> = {};
+    for (const l of LAYERS) posed[l.id] = worldVertices(rig, mesh(l.id));
+    return { rest, posed, rig };
+  }
+
+  it('bends layers that meet so they keep meeting', () => {
+    const { rest, posed } = lean();
+    // The scarf covers most of the torso on the same grid spacing: each scarf
+    // vertex has a torso vertex at the same rest point, and they must stay together.
+    let worst = 0;
+    let matched = 0;
+    rest.scarf.forEach((r, i) => {
+      const j = rest.torso.findIndex((t) => Math.hypot(t.x - r.x, t.y - r.y) < 1e-5);
+      if (j < 0) return;
+      matched++;
+      worst = Math.max(worst, Math.hypot(posed.scarf[i].x - posed.torso[j].x, posed.scarf[i].y - posed.torso[j].y));
+    });
+    expect(matched).toBeGreaterThan(100);
+    expect(worst).toBeLessThan(1e-6);
+  });
+
+  it('leans about the hips: the legs stay put and the head leans whole', () => {
+    const { rest, posed } = lean();
+    const moved = (id: string) => Math.max(...posed[id].map((p, i) => Math.hypot(p.x - rest[id][i].x, p.y - rest[id][i].y)));
+    expect(moved('legs')).toBeLessThan(1e-6);
+    expect(moved('torso')).toBeGreaterThan(0.01);
+    // Every head vertex turned by the full lean about the hips (the torso's bottom middle).
+    const pxToWorld = 2 / 800;
+    const hipX = (200 - 200) * pxToWorld;
+    const hipY = (400 - 500) * pxToWorld;
+    for (let i = 0; i < rest.head.length; i += 37) {
+      const r = rest.head[i];
+      const p = posed.head[i];
+      const a = Math.atan2(p.y - hipY, p.x - hipX) - Math.atan2(r.y - hipY, r.x - hipX);
+      expect(a).toBeCloseTo(LEAN, 4);
+    }
+  });
+});
+
+describe('a head layer that turns rigidly', () => {
+  it('moves every point by the same amount, where a surface layer bends', () => {
+    const layers: LayerMeta[] = [
+      { id: 'lock', file: 'layers/lock.png', bbox: [100, 150, 160, 450], z: 0, role: 'lock' },
+      { id: 'head', file: 'layers/head.png', bbox: [100, 100, 300, 300], z: 0.1, role: 'head_base' },
+    ];
+    const spread = (turnRigid: boolean) => {
+      const roles: Record<string, RoleRig> = {
+        lock: { attach: 'head', grid: [16, 24], pivot: [0.5, 0.05], turnRigid },
+        head_base: { attach: 'head', grid: [20, 20] },
+      };
+      const textures = new Map(layers.map((l) => [l.id, new THREE.Texture()]));
+      const rig = new CharacterRig(makeManifest(layers), makeTemplate(roles), textures);
+      const mesh = rig.group.children.find((c) => c.name === 'lock') as THREE.Mesh;
+      const rest = worldVertices(rig, mesh);
+      rig.step({ ...STILL, face: { weight: 1, yaw: 1, pitch: 0, roll: 0, eyeOpen: 1, mouthOpen: 0, smile: 0, browRaise: 0, gazeX: 0, gazeY: 0 } });
+      const dx = worldVertices(rig, mesh).map((p, i) => p.x - rest[i].x);
+      return { min: Math.min(...dx), max: Math.max(...dx) };
+    };
+    const rigid = spread(true);
+    expect(rigid.max - rigid.min).toBeLessThan(1e-6);
+    expect(Math.abs(rigid.max)).toBeGreaterThan(1e-3);
+    const bent = spread(false);
+    expect(bent.max - bent.min).toBeGreaterThan(0.01);
+  });
+});
+
 const PUBLIC_DIR = fileURLToPath(new URL('../../public/', import.meta.url));
 const SHIPPED_IDS = fs
   .readdirSync(path.join(PUBLIC_DIR, 'characters'))

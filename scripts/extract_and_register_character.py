@@ -67,7 +67,7 @@ MASTER_H = 1152
 # The character's vertical centre line in master pixels (ears are mirrored about it).
 CENTRE_X = 431.5
 # The point the head turns about, in master pixels.
-HEAD_PIVOT = (CENTRE_X, 268.0)
+HEAD_PIVOT = (CENTRE_X, 297.0)
 
 # Layer roles, pivots, mesh grids and resting opacities come from the rig template.
 TEMPLATE_NAME = "anime_humanoid"

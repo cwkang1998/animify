@@ -88,3 +88,17 @@ export function blendBlink(autoClose: number, face: FaceDrive | null | undefined
   const faceClose = clamp(1 - face.eyeOpen, -0.15, 1);
   return lerp(autoClose, faceClose, w);
 }
+
+/**
+ * Passes x through unchanged up to `knee` of `limit`, then eases it toward the
+ * limit instead of stopping it dead, so a head pushed past its range slows into
+ * the end rather than sticking and snapping back. Slope 1 at the knee, never
+ * beyond +-limit.
+ */
+export function softLimit(x: number, limit: number, knee = 0.7): number {
+  const a = Math.abs(x);
+  const k = knee * limit;
+  if (a <= k) return x;
+  const room = limit - k;
+  return Math.sign(x) * (k + room * Math.tanh((a - k) / room));
+}

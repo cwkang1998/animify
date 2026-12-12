@@ -64,8 +64,9 @@ LAYER_PAD = 4
 # Clipped eye parts share a square box this much larger than the eye white, so the
 # iris has room to move with the gaze.
 EYE_BOX_GROWTH = 1.3
-# The head rolls about a point this far down its head_base box (about the chin).
-HEAD_PIVOT_DOWN = 0.77
+# The head rolls about a point this far down its head_base box: the chin, where
+# the head meets the neck (higher, the chin swings sideways across the neck).
+HEAD_PIVOT_DOWN = 0.92
 # Layers are spread evenly over this z range, bottom to top.
 Z_RANGE = (-0.25, 0.25)
 # A pixel with alpha at or below this counts as empty.
