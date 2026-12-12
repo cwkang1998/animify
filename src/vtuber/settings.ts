@@ -28,6 +28,8 @@ export interface StudioSettings {
   cameraId: string;
   tracking: TrackingSettings;
   calibration: Calibration;
+  /** Whether `calibration` was ever set from a real face (learned or manual). */
+  calibrated: boolean;
   backdrop: BackdropSetting;
   zoom: number;
   offsetY: number;
@@ -39,6 +41,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   cameraId: '',
   tracking: { ...DEFAULT_TRACKING },
   calibration: { ...NO_CALIBRATION },
+  calibrated: false,
   backdrop: 'green',
   zoom: 1,
   offsetY: 0,

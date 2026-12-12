@@ -212,7 +212,7 @@ async function runStudio(): Promise<void> {
   // --- Tracking ------------------------------------------------------------
   const solver = new FaceSolver();
   solver.settings = settings.tracking;
-  solver.calibration = settings.calibration;
+  solver.setCalibration(settings.calibration, settings.calibrated);
 
   const camBox = byId('cam-video').parentElement as HTMLElement;
   const tracker = new FaceTracker(byId<HTMLVideoElement>('cam-video'));
@@ -317,14 +317,30 @@ async function runStudio(): Promise<void> {
   const calibrate = () => {
     if (!tracker.isRunning) return;
     if (solver.calibrate()) {
-      settings.calibration = solver.calibration;
-      persist();
+      saveCalibration();
       setStatus('Calibrated. This is now her resting face.');
     } else {
       setStatus('No face in view to calibrate from.', true);
     }
   };
   calibrateBtn.addEventListener('click', calibrate);
+
+  // The learned resting face is saved every few seconds, so the next session starts from it.
+  const saveCalibration = () => {
+    if (!solver.hasCalibration) return;
+    settings.calibration = { ...solver.calibration };
+    settings.calibrated = true;
+    persist();
+  };
+  window.setInterval(() => tracker.isRunning && saveCalibration(), 5000);
+  window.addEventListener('beforeunload', saveCalibration);
+
+  const auto = byId<HTMLInputElement>('chk-auto');
+  auto.checked = settings.tracking.autoCalibrate;
+  auto.addEventListener('change', () => {
+    settings.tracking.autoCalibrate = auto.checked;
+    persist();
+  });
 
   const applyMirror = () => {
     settings.tracking.mirror = mirror.checked;
@@ -355,7 +371,11 @@ async function runStudio(): Promise<void> {
     });
   }
   byId('btn-reset-tuning').addEventListener('click', () => {
-    Object.assign(settings.tracking, { ...DEFAULT_TRACKING, mirror: settings.tracking.mirror });
+    Object.assign(settings.tracking, {
+      ...DEFAULT_TRACKING,
+      mirror: settings.tracking.mirror,
+      autoCalibrate: settings.tracking.autoCalibrate,
+    });
     syncTuning();
     persist();
   });
@@ -397,7 +417,8 @@ async function runStudio(): Promise<void> {
       return;
     }
     const r = lastReadout;
-    if (r?.found) setBadge('live', `Tracking · ${Math.round(tracker.stats.fps)} fps`);
+    if (r?.found && r.learning) setBadge('searching', 'Learning your resting face…');
+    else if (r?.found) setBadge('live', `Tracking · ${Math.round(tracker.stats.fps)} fps`);
     else setBadge('searching', 'Looking for your face…');
     meters.update(r);
     if (ctx) drawLandmarks(ctx, overlayCanvas, tracker.video, lastRaw);

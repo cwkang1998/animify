@@ -30,8 +30,12 @@ in one terminal and `npm run app:dev` in another.
 ## In the studio
 
 1. **Start camera.** Everything runs on your machine; no video leaves it.
-2. **Calibrate.** Sit how you will stream, look at the camera with a relaxed face,
-   press Calibrate (or `C`). The calibration and every setting are saved.
+2. **Calibration is automatic.** She learns your resting face within a couple of
+   seconds of seeing you: the typical pose over the last half minute of steady
+   frames, so glances, nods, talking and blinks are outvoted, and if you shift in
+   your chair she follows. To set it at once, look at the camera with a relaxed
+   face and press Calibrate (or `C`); untick *Auto* to keep it fixed. The learned
+   face and every setting are saved.
 3. **Expressions** on keys `1`–`9`. Your face still drives the head, eyes, brows
    and mouth on top of the expression.
 4. **Background:** green, blue, magenta, any custom colour, transparent, or the scene.
@@ -87,7 +91,7 @@ its WebAssembly is copied from `node_modules` into `public/mediapipe/` on each
 
 1. **Face tracking drives the puppet** (done): MediaPipe in the page, calibration,
    smoothing, mirroring, tuning sliders, saved settings, chroma/transparent backgrounds,
-   bust framing.
+   bust framing, self-calibration.
 2. **Desktop app and OBS output** (done): Electron studio, OBS Browser Source over a
    local relay with true transparency, frameless output window for Window Capture.
 3. **More expressive face:** separate left and right eyes (winks), vowel mouth

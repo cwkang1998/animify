@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { FaceDrive } from '../rig/faceDrive';
 import type { RawFace } from './faceTracker';
 import { OneEuroFilter } from './oneEuro';
+import { RestPoseLearner } from './restPose';
 
 const { clamp, lerp, smoothstep, radToDeg, degToRad } = THREE.MathUtils;
 
@@ -23,6 +24,8 @@ export interface TrackingSettings {
   gazeGain: number;
   /** 0 = raw and twitchy, 1 = very smooth but laggy. */
   smoothing: number;
+  /** Learn the resting face from how the performer sits, instead of only from Calibrate. */
+  autoCalibrate: boolean;
 }
 
 export const DEFAULT_TRACKING: TrackingSettings = {
@@ -34,9 +37,10 @@ export const DEFAULT_TRACKING: TrackingSettings = {
   mouthGain: 1,
   gazeGain: 1,
   smoothing: 0.5,
+  autoCalibrate: true,
 };
 
-/** The performer's resting face, captured by Calibrate. Angles in radians, unmirrored. */
+/** The performer's resting face, learned or captured by Calibrate. Angles in radians, unmirrored. */
 export interface Calibration {
   yaw: number;
   pitch: number;
@@ -77,6 +81,8 @@ export interface SolverReadout {
   yawDeg: number;
   pitchDeg: number;
   rollDeg: number;
+  /** Still learning the resting face (the first second or so of tracking). */
+  learning: boolean;
 }
 
 /** Seconds a lost face holds its last pose before easing back to idle. */
@@ -87,6 +93,16 @@ const WEIGHT_OUT_RATE = 2.5;
 const EYE_OPEN_MARGIN = 0.1;
 const GAZE_GAIN = 1.8;
 const BROW_GAIN = 2.6;
+/**
+ * How quickly the resting face follows what the learner sees, in seconds: fast
+ * while it has only a few samples and nothing saved, slow once it is settled.
+ */
+const REST_FOLLOW_FIRST = 0.25;
+const REST_FOLLOW_SETTLED = 2.5;
+/** Samples before the learned rest counts as settled. */
+const REST_SETTLED_AFTER = 8;
+/** A manual calibration counts as this many samples (about 10 seconds' worth). */
+const MANUAL_WEIGHT = 50;
 
 /**
  * Turns raw tracker frames into a FaceDrive: removes the resting pose, maps the
@@ -95,7 +111,10 @@ const BROW_GAIN = 2.6;
 export class FaceSolver {
   public settings: TrackingSettings = { ...DEFAULT_TRACKING };
   public calibration: Calibration = { ...NO_CALIBRATION };
+  /** True once the calibration came from somewhere real (saved, manual or learned). */
+  public hasCalibration = false;
 
+  private readonly rest = new RestPoseLearner();
   private lastMeasure: FaceMeasure | null = null;
   private lastTime = 0;
   private lostFor = Infinity;
@@ -131,6 +150,7 @@ export class FaceSolver {
     if (measure) {
       this.lastMeasure = measure;
       this.lostFor = 0;
+      if (this.settings.autoCalibrate) this.learnRest(measure, timeMs, dt);
       this.solve(measure, dt);
       this.out.weight = lerp(this.out.weight, 1, 1 - Math.exp(-WEIGHT_IN_RATE * dt));
     } else {
@@ -151,7 +171,28 @@ export class FaceSolver {
       yawDeg: m ? radToDeg(m.yaw - c.yaw) : 0,
       pitchDeg: m ? radToDeg(m.pitch - c.pitch) : 0,
       rollDeg: m ? radToDeg(m.roll - c.roll) : 0,
+      learning: this.settings.autoCalibrate && measure !== null && this.rest.count < REST_SETTLED_AFTER && !this.hasCalibration,
     };
+  }
+
+  /** Uses a saved calibration as the starting point. */
+  public setCalibration(calibration: Calibration, trusted: boolean): void {
+    this.calibration = { ...calibration };
+    this.hasCalibration = trusted;
+  }
+
+  /** Eases the resting face toward what the performer has been doing lately. */
+  private learnRest(m: FaceMeasure, timeMs: number, dt: number): void {
+    this.rest.add(m, timeMs);
+    const target = this.rest.estimate();
+    if (!target) return;
+    const settled = this.hasCalibration || this.rest.count >= REST_SETTLED_AFTER;
+    const k = 1 - Math.exp(-dt / (settled ? REST_FOLLOW_SETTLED : REST_FOLLOW_FIRST));
+    const c = this.calibration;
+    for (const key of Object.keys(target) as Array<keyof Calibration>) c[key] = lerp(c[key], target[key], k);
+    c.blink = clamp(c.blink, 0, 0.45);
+    c.jaw = clamp(c.jaw, 0, 0.2);
+    if (this.rest.count >= REST_SETTLED_AFTER) this.hasCalibration = true;
   }
 
   /** Takes the face as it is now as the resting face. Returns false if no face is in view. */
@@ -168,6 +209,10 @@ export class FaceSolver {
       gazeX: m.gazeX,
       gazeY: m.gazeY,
     };
+    this.hasCalibration = true;
+    // The learner keeps adjusting from here, but this pose outweighs the last few seconds.
+    this.rest.clear();
+    this.rest.seed(this.calibration, MANUAL_WEIGHT);
     this.resetFilters();
     return true;
   }
