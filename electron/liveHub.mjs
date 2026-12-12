@@ -8,11 +8,12 @@ export const LIVE_PATH = '/live';
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 
 /**
- * Pages on this machine may connect, and clients that send no Origin (OBS and
- * other tools); any other website may not, so it cannot watch the face stream.
+ * Pages served from this machine may connect, and clients that send no Origin (OBS
+ * and other tools); any other website may not, so it cannot watch the face stream.
+ * The opaque Origin "null" is refused: any website can send it from a sandboxed iframe.
  */
 function isAllowedOrigin(origin) {
-  if (!origin || origin === 'null' || origin === 'file://') return true;
+  if (!origin) return true;
   try {
     return LOCAL_HOSTS.has(new URL(origin).hostname);
   } catch {
