@@ -82,6 +82,12 @@ export interface RoleRig {
    * (the pivot itself always rides the head). Default 1.
    */
   rollFactor?: number;
+  /**
+   * Body layers only: how much each point rides with the head, 0..1, as a mask.
+   * A neck whose top is tucked under the chin uses it, so the chin never comes
+   * away from the neck however far the head turns, nods or tilts.
+   */
+  followHead?: MaskSpec;
   offset?: { x?: Linear; y?: Linear; z?: Linear };
   rotation?: Linear;
   /** Clamped to 0..1. Omitted means always opaque. */

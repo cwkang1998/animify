@@ -200,6 +200,10 @@
               "type": "number",
               "description": "Head layers only: fraction of head roll the mesh turns by, about its own pivot (the pivot itself always rides the head). Default 1."
             },
+            "followHead": {
+              "$ref": "#/definitions/MaskSpec",
+              "description": "Body layers only: how much each point rides with the head, 0..1, as a mask. A neck whose top is tucked under the chin uses it, so the chin never comes away from the neck however far the head turns, nods or tilts."
+            },
             "offset": {
               "type": "object",
               "properties": {
@@ -288,60 +292,6 @@
         "z"
       ],
       "additionalProperties": false
-    },
-    "Linear": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "number"
-      },
-      "description": "A weighted sum of signals: `{ \"wind.force\": 0.1, \"walk.vel\": -0.14, \"const\": 0.5 }`. A key may carry a modifier prefix: `abs:` (absolute value), `pos:` (max(0, s)), `neg:` (max(0, -s)). Unknown signal names evaluate to 0."
-    },
-    "DeformerSpec": {
-      "anyOf": [
-        {
-          "$ref": "#/definitions/FieldDeformer"
-        },
-        {
-          "$ref": "#/definitions/WaveDeformer"
-        },
-        {
-          "$ref": "#/definitions/HingeDeformer"
-        }
-      ]
-    },
-    "FieldDeformer": {
-      "type": "object",
-      "properties": {
-        "type": {
-          "type": "string",
-          "const": "field"
-        },
-        "mask": {
-          "$ref": "#/definitions/MaskSpec"
-        },
-        "x": {
-          "$ref": "#/definitions/Linear"
-        },
-        "y": {
-          "$ref": "#/definitions/Linear"
-        },
-        "z": {
-          "$ref": "#/definitions/Linear"
-        },
-        "scale": {
-          "type": "string",
-          "enum": [
-            "width",
-            "height"
-          ],
-          "description": "Multiply the displacement by the layer's own width or height."
-        }
-      },
-      "required": [
-        "type"
-      ],
-      "additionalProperties": false,
-      "description": "Displaces vertices by mask(u, v) * (x, y, z)."
     },
     "MaskSpec": {
       "anyOf": [
@@ -451,6 +401,60 @@
         }
       ],
       "description": "A scalar function of a vertex's normalized (u, v); an array is a product."
+    },
+    "Linear": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      },
+      "description": "A weighted sum of signals: `{ \"wind.force\": 0.1, \"walk.vel\": -0.14, \"const\": 0.5 }`. A key may carry a modifier prefix: `abs:` (absolute value), `pos:` (max(0, s)), `neg:` (max(0, -s)). Unknown signal names evaluate to 0."
+    },
+    "DeformerSpec": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/FieldDeformer"
+        },
+        {
+          "$ref": "#/definitions/WaveDeformer"
+        },
+        {
+          "$ref": "#/definitions/HingeDeformer"
+        }
+      ]
+    },
+    "FieldDeformer": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "field"
+        },
+        "mask": {
+          "$ref": "#/definitions/MaskSpec"
+        },
+        "x": {
+          "$ref": "#/definitions/Linear"
+        },
+        "y": {
+          "$ref": "#/definitions/Linear"
+        },
+        "z": {
+          "$ref": "#/definitions/Linear"
+        },
+        "scale": {
+          "type": "string",
+          "enum": [
+            "width",
+            "height"
+          ],
+          "description": "Multiply the displacement by the layer's own width or height."
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "description": "Displaces vertices by mask(u, v) * (x, y, z)."
     },
     "WaveDeformer": {
       "type": "object",
@@ -606,6 +610,10 @@
         "rollFactor": {
           "type": "number",
           "description": "Head layers only: fraction of head roll the mesh turns by, about its own pivot (the pivot itself always rides the head). Default 1."
+        },
+        "followHead": {
+          "$ref": "#/definitions/MaskSpec",
+          "description": "Body layers only: how much each point rides with the head, 0..1, as a mask. A neck whose top is tucked under the chin uses it, so the chin never comes away from the neck however far the head turns, nods or tilts."
         },
         "offset": {
           "type": "object",

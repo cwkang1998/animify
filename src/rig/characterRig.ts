@@ -3,7 +3,7 @@ import { DeformableLayer } from '../deformableMesh';
 import type { WindSample } from '../physics';
 import { Spring1D } from '../physics';
 import { createClippedIrisMaterial, createDeformableLayerMaterial } from '../shaders';
-import { compileDeformer, type CompiledDeformer } from './deformers';
+import { bakeMask, compileDeformer, type CompiledDeformer } from './deformers';
 import { applyFaceToBrows, blendBlink, publishFaceSignals, type FaceDrive } from './faceDrive';
 import type { CharacterManifest, ExpressionSpec, RigTemplate, RoleRig } from './schema';
 import { CompiledLinear, SignalTable } from './signals';
@@ -98,6 +98,11 @@ interface RigLayer {
   /** Per vertex: depth on the head surface plus the role's depthBias (head layers only). */
   turnDepth: Float32Array | null;
   rollFactor: number;
+  /**
+   * Body layers with `followHead`: per vertex, how much it rides with the head,
+   * and its depth on the head surface for the turn. Null for every other layer.
+   */
+  follow: { weight: Float32Array; depth: Float32Array } | null;
   explodeZ: number;
   offsetX: CompiledLinear;
   offsetY: CompiledLinear;
@@ -455,6 +460,19 @@ export class CharacterRig {
         }
       }
 
+      let follow: RigLayer['follow'] = null;
+      if (!isHead && role.followHead !== undefined) {
+        const weight = bakeMask(layer, role.followHead);
+        const depth = new Float32Array(layer.vertexCount);
+        for (let i = 0; i < layer.vertexCount; i++) {
+          weight[i] = clamp(weight[i], 0, 1);
+          const nx = (layer.restX + (layer.uNorm[i] - 0.5) * layer.width - headX) / radiusX;
+          const ny = (layer.restY + (0.5 - layer.vNorm[i]) * layer.height - headY) / radiusY;
+          depth[i] = headSurfaceDepth(nx, ny);
+        }
+        follow = { weight, depth };
+      }
+
       const sig = this.signals;
       this.layers.push({
         layer,
@@ -463,6 +481,7 @@ export class CharacterRig {
         pivotY: layer.restY + layer.pivotLocalY,
         turnDepth,
         rollFactor: role.rollFactor ?? 1,
+        follow,
         explodeZ: EXPLODE_Z_START + (idx / Math.max(sorted.length - 1, 1)) * EXPLODE_Z_SPAN,
         offsetX: new CompiledLinear(sig, role.offset?.x),
         offsetY: new CompiledLinear(sig, role.offset?.y),
@@ -669,6 +688,9 @@ export class CharacterRig {
     const hy = this.headPivot.y;
     const headShiftX = this.headShiftX.eval();
     const headShiftY = this.headShiftY.eval();
+    // The head turn as it lands in the rig group (rolled with the head).
+    const groupTurnX = turnX * rollCos - turnY * rollSin;
+    const groupTurnY = turnX * rollSin + turnY * rollCos;
 
     for (const rl of this.layers) {
       const layer = rl.layer;
@@ -689,11 +711,9 @@ export class CharacterRig {
       const sin = Math.sin(angle);
       const px = layer.pivotLocalX;
       const py = layer.pivotLocalY;
-      layer.mesh.position.set(
-        pivotX - (px * cos - py * sin) + rl.offsetX.eval(),
-        pivotY - (px * sin + py * cos) + rl.offsetY.eval(),
-        lerp(layer.restZ, rl.explodeZ, input.explodeAmount) + rl.offsetZ.eval()
-      );
+      const meshX = pivotX - (px * cos - py * sin) + rl.offsetX.eval();
+      const meshY = pivotY - (px * sin + py * cos) + rl.offsetY.eval();
+      layer.mesh.position.set(meshX, meshY, lerp(layer.restZ, rl.explodeZ, input.explodeAmount) + rl.offsetZ.eval());
       layer.mesh.rotation.z = angle;
 
       if (rl.opacity) layer.setOpacity(clamp(rl.opacity.eval(), 0, 1));
@@ -707,7 +727,8 @@ export class CharacterRig {
       }
 
       const turnDepth = rl.turnDepth;
-      if (rl.deformers.length === 0 && !turnDepth) continue;
+      const follow = rl.follow;
+      if (rl.deformers.length === 0 && !turnDepth && !follow) continue;
       const deformers = rl.deformers;
       for (const d of deformers) d.prepare(input.time);
       // The turn is in the head's frame (rolled with it); deform() works in the
@@ -721,6 +742,26 @@ export class CharacterRig {
           const depth = turnDepth[ctx.index];
           out.dx += localTurnX * depth;
           out.dy += localTurnY * depth;
+        }
+        if (follow) {
+          const w = follow.weight[ctx.index];
+          if (w <= 0) return;
+          // Where the vertex is now, in the rig group...
+          const lx = ctx.x + out.dx;
+          const ly = ctx.y + out.dy;
+          const nowX = meshX + lx * cos - ly * sin;
+          const nowY = meshY + lx * sin + ly * cos;
+          // ...and where it would be riding the head: rolled about the head
+          // pivot, shifted, and turned by its depth on the head surface.
+          const relX = layer.restX + ctx.x - hx;
+          const relY = layer.restY + ctx.y - hy;
+          const depth = follow.depth[ctx.index];
+          const headX = hx + relX * rollCos - relY * rollSin + headShiftX + groupTurnX * depth;
+          const headY = hy + relX * rollSin + relY * rollCos + headShiftY + groupTurnY * depth;
+          const gx = (headX - nowX) * w;
+          const gy = (headY - nowY) * w;
+          out.dx += gx * cos + gy * sin;
+          out.dy += -gx * sin + gy * cos;
         }
       });
     }

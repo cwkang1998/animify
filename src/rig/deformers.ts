@@ -57,7 +57,7 @@ function maskAt(spec: MaskSpec, u: number, v: number): number {
 }
 
 /** Masks depend only on (u, v), so they are baked once per vertex. */
-function bakeMask(layer: DeformableLayer, spec: MaskSpec | undefined): Float32Array {
+export function bakeMask(layer: DeformableLayer, spec: MaskSpec | undefined): Float32Array {
   const baked = new Float32Array(layer.vertexCount);
   for (let i = 0; i < layer.vertexCount; i++) {
     baked[i] = spec === undefined ? 1 : maskAt(spec, layer.uNorm[i], layer.vNorm[i]);

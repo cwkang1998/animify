@@ -258,6 +258,56 @@ describe('layer pivot and grid', () => {
   });
 });
 
+describe('a body layer that follows the head', () => {
+  // A head and a neck on the very same box, so each neck vertex has a head twin.
+  const BBOX: [number, number, number, number] = [120, 150, 280, 330];
+  const GRID = 20;
+  const HEAD: RoleRig = { attach: 'head', pivot: [0.5, 0.7], grid: [GRID, GRID] };
+  const FACE = {
+    weight: 1, yaw: 1, pitch: -1, roll: 0.3, eyeOpen: 1, mouthOpen: 0, smile: 0, browRaise: 0, gazeX: 0, gazeY: 0,
+  };
+
+  function posedPair(neck: RoleRig): { head: THREE.Vector3[]; neck: THREE.Vector3[]; restNeck: THREE.Vector3[] } {
+    const manifest = makeManifest([
+      { id: 'neck', file: 'layers/neck.png', bbox: BBOX, z: 0, role: 'neck' },
+      { id: 'head', file: 'layers/head.png', bbox: BBOX, z: 0.1, role: 'head' },
+    ]);
+    const textures = new Map([
+      ['neck', new THREE.Texture()],
+      ['head', new THREE.Texture()],
+    ]);
+    const rig = new CharacterRig(manifest, makeTemplate({ head: HEAD, neck }), textures);
+    const mesh = (name: string) => rig.group.children.find((c) => c.name === name) as THREE.Mesh;
+    const restNeck = worldVertices(rig, mesh('neck'));
+    rig.step({ ...STILL, face: FACE });
+    return { head: worldVertices(rig, mesh('head')), neck: worldVertices(rig, mesh('neck')), restNeck };
+  }
+
+  it('rides with the head wherever its mask is 1', () => {
+    const { head, neck } = posedPair({ grid: [GRID, GRID], followHead: 'one' });
+    const { restNeck } = posedPair({ grid: [GRID, GRID] });
+    const moved = Math.max(...head.map((h, i) => Math.hypot(h.x - restNeck[i].x, h.y - restNeck[i].y)));
+    expect(moved).toBeGreaterThan(0.01);
+    const gap = Math.max(...head.map((h, i) => Math.hypot(h.x - neck[i].x, h.y - neck[i].y)));
+    expect(gap).toBeLessThan(1e-5);
+  });
+
+  it('stays at rest where its mask is 0 and blends in between', () => {
+    // 1 at the top row, 0 at the bottom row.
+    const { head, neck, restNeck } = posedPair({ grid: [GRID, GRID], followHead: { fn: 'ramp', axis: 'v', from: 1, to: 0 } });
+    const cols = GRID + 1;
+    for (let c = 0; c < cols; c++) {
+      const top = c;
+      const bottom = GRID * cols + c;
+      expect(Math.hypot(neck[top].x - head[top].x, neck[top].y - head[top].y)).toBeLessThan(1e-5);
+      expect(Math.hypot(neck[bottom].x - restNeck[bottom].x, neck[bottom].y - restNeck[bottom].y)).toBeLessThan(1e-5);
+      const mid = (GRID / 2) * cols + c;
+      const halfway = new THREE.Vector3().lerpVectors(restNeck[mid], head[mid], 0.5);
+      expect(Math.hypot(neck[mid].x - halfway.x, neck[mid].y - halfway.y)).toBeLessThan(1e-5);
+    }
+  });
+});
+
 const PUBLIC_DIR = fileURLToPath(new URL('../../public/', import.meta.url));
 const SHIPPED_IDS = fs
   .readdirSync(path.join(PUBLIC_DIR, 'characters'))

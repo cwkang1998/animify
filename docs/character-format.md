@@ -137,6 +137,10 @@ entry of the template's `roles`, which says how layers of that role move:
 - `depthBias`: for head layers, how far in front of (+) or behind (-) the face
   surface the layer sits, in head radii, so front hair leads the face when it
   turns and back hair trails it.
+- `followHead`: for body layers, a mask (like a deformer's) of how much each
+  point rides with the head, 0 to 1. The template's neck uses it so the part
+  tucked under the chin moves with the head and the shoulders stay put, which
+  keeps the chin joined to the neck at any turn, nod or tilt.
 - `pivot`, `grid`: defaults for layers of the role.
 - `offset`, `rotation`, `opacity`: movement, rotation and opacity driven by
   signals (see [Rig templates](#rig-templates)).
