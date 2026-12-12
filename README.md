@@ -167,6 +167,7 @@ another binary).
 npm run typecheck
 npm test             # rig engine, talking, JSON Schemas and every installed character; importer
 npm run test:assets  # rebuilds Koharu and Sakura Street (about a minute) and checks they match public/
+npm run test:e2e     # builds, then drives the desktop app like a user (Studio, Stage, OBS output, settings)
 ```
 
 `npm test` also loads and animates every character in `public/characters/`, so

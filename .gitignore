@@ -6,3 +6,5 @@ __pycache__/
 *.log
 qa_output/
 public/mediapipe/
+test-results/
+playwright-report/

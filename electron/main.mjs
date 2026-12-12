@@ -15,6 +15,10 @@ const DEV_URL = process.env.ANIMIFY_DEV_URL || '';
 const CHARACTER = process.env.ANIMIFY_CHARACTER || '';
 /** For automated checks: never show a window or ask for the camera. */
 const HIDDEN = process.env.ANIMIFY_HIDDEN === '1';
+/** For automated checks: pages expose window.animifyDebug. */
+const DEBUG = process.env.ANIMIFY_DEBUG === '1';
+// For automated checks: keep settings (localStorage) out of the user's own profile.
+if (process.env.ANIMIFY_USER_DATA) app.setPath('userData', process.env.ANIMIFY_USER_DATA);
 
 let port = PREFERRED_PORT;
 let mainWindow = null;
@@ -26,6 +30,7 @@ const pageBase = () => (DEV_URL ? DEV_URL.replace(/\/$/, '') : serverOrigin());
 function pageUrl(query) {
   const url = new URL(`${pageBase()}/index.html`);
   if (CHARACTER) url.searchParams.set('character', CHARACTER);
+  if (DEBUG) url.searchParams.set('debug', '1');
   for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
   return url.href;
 }

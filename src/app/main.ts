@@ -76,6 +76,7 @@ async function runOutput(): Promise<void> {
   link.send({ type: 'hello' });
 
   if (bridge) window.addEventListener('keydown', (e) => e.key === 'Escape' && window.close());
+  if (params.get('debug') === '1') Object.assign(window, { animifyDebug: { stage } });
 }
 
 // ---------------------------------------------------------------------------

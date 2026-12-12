@@ -439,6 +439,11 @@ export class Live2DStage {
     this.rig.setTalking(on);
   }
 
+  /** A rig signal's value this frame (0 when unknown), for debugging and end-to-end tests. */
+  public readSignal(name: string): number {
+    return this.rig.readSignal(name);
+  }
+
   public triggerWindGust(): void {
     this.wind.triggerGust(1.75);
   }

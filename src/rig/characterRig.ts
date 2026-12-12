@@ -461,6 +461,8 @@ export class CharacterRig {
     this.talking = on;
   }
 
+  public readSignal(name: string): number { return this.signals.get(name); }
+
   private buildLayers(manifest: CharacterManifest, textures: Map<string, THREE.Texture>, groundOffsetY: number): void {
     const mw = manifest.masterWidth;
     const mh = manifest.masterHeight;
