@@ -34,6 +34,11 @@ export class SignalTable {
     const idx = this.indexByName.get(name);
     return idx === undefined ? 0 : this.values[idx];
   }
+
+  /** Every signal created so far, in creation order. */
+  public names(): string[] {
+    return [...this.indexByName.keys()];
+  }
 }
 
 /** A `Linear` spec resolved to signal slots so it can be evaluated without lookups. */
@@ -43,9 +48,11 @@ export class CompiledLinear {
   private readonly modes: number[] = [];
   private constant = 0;
 
+  /** `rename` maps each signal name of `spec` to the one read (per-eye signals, for example). */
   constructor(
     private readonly table: SignalTable,
-    spec: Linear | undefined
+    spec: Linear | undefined,
+    rename?: (name: string) => string
   ) {
     if (!spec) return;
     for (const [key, coef] of Object.entries(spec)) {
@@ -65,10 +72,15 @@ export class CompiledLinear {
         mode = MODE_NEG;
         name = key.slice(4);
       }
-      this.slots.push(table.slot(name));
+      this.slots.push(table.slot(rename ? rename(name) : name));
       this.coefs.push(coef);
       this.modes.push(mode);
     }
+  }
+
+  /** True when the sum has no terms and no constant: it is always 0. */
+  public get isZero(): boolean {
+    return this.slots.length === 0 && this.constant === 0;
   }
 
   public eval(): number {

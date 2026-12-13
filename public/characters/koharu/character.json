@@ -1,254 +1,182 @@
 {
  "$schema": "../../schemas/character.schema.json",
- "version": 2,
+ "version": 3,
  "name": "Koharu",
  "template": "anime_humanoid",
  "worldHeight": 1.84,
  "masterWidth": 864,
  "masterHeight": 1152,
- "headPivot": [
-  431.5,
-  297.0
+ "skeleton": [
+  { "name": "root", "at": [431.5, 1123] },
+  { "name": "hips", "parent": "root", "at": [431.5, 653], "tip": [431.5, 542] },
+  { "name": "spine", "parent": "hips", "at": [431.5, 542], "tip": [431.5, 434.5] },
+  { "name": "chest", "parent": "spine", "at": [431.5, 434.5], "tip": [431.5, 363] },
+  { "name": "neck", "parent": "chest", "at": [431.5, 363], "tip": [432, 316] },
+  { "name": "head", "parent": "neck", "at": [432, 316], "tip": [432, 131] },
+  { "name": "thigh.L", "parent": "hips", "at": [485, 653], "tip": [478, 852] },
+  { "name": "shin.L", "parent": "thigh.L", "at": [478, 852], "tip": [471, 1082] },
+  { "name": "upperArm.L", "parent": "chest", "at": [513.5, 356], "tip": [544.5, 491] },
+  { "name": "foreArm.L", "parent": "upperArm.L", "at": [544.5, 491], "tip": [600.5, 619.5] },
+  { "name": "thigh.R", "parent": "hips", "at": [379, 652], "tip": [386.5, 851.5] },
+  { "name": "shin.R", "parent": "thigh.R", "at": [386.5, 851.5], "tip": [393.5, 1082] },
+  { "name": "upperArm.R", "parent": "chest", "at": [351, 356], "tip": [319.5, 491.5] },
+  { "name": "foreArm.R", "parent": "upperArm.R", "at": [319.5, 491.5], "tip": [263, 620.5] },
+  { "name": "hair.back.0", "parent": "head", "at": [432, 243.5], "tip": [432, 359.5], "depth": -0.25, "physics": "hair" },
+  { "name": "hair.back.1", "parent": "hair.back.0", "at": [432, 359.5], "tip": [432, 475.5], "physics": "hair" },
+  { "name": "hair.back.2", "parent": "hair.back.1", "at": [432, 475.5], "tip": [432, 591], "physics": "hair" },
+  { "name": "lock.L.0", "parent": "head", "at": [499, 226], "tip": [489, 273.5], "depth": 0.14, "physics": "lock" },
+  { "name": "lock.L.1", "parent": "lock.L.0", "at": [489, 273.5], "tip": [473, 321.5], "physics": "lock" },
+  { "name": "ear.L", "parent": "head", "at": [491, 127.5], "tip": [515, 79], "depth": -0.15, "physics": "ear" },
+  { "name": "lock.R.0", "parent": "head", "at": [357.5, 226], "tip": [375.5, 274], "depth": 0.14, "physics": "lock" },
+  { "name": "lock.R.1", "parent": "lock.R.0", "at": [375.5, 274], "tip": [392, 322.5], "physics": "lock" },
+  { "name": "ear.R", "parent": "head", "at": [373, 127.5], "tip": [349, 79], "depth": -0.15, "physics": "ear" },
+  { "name": "bow", "parent": "head", "at": [503.5, 191.5], "tip": [503.5, 225], "depth": 0.24, "physics": "bow" },
+  { "name": "scarf.0", "parent": "neck", "at": [477, 348], "tip": [482, 418.5], "physics": "scarf" },
+  { "name": "scarf.1", "parent": "scarf.0", "at": [482, 418.5], "tip": [479.5, 489], "physics": "scarf" },
+  { "name": "skirt.L.0", "parent": "hips", "at": [464, 502.5], "tip": [485, 602], "physics": "skirt" },
+  { "name": "skirt.L.1", "parent": "skirt.L.0", "at": [485, 602], "tip": [505.5, 701], "physics": "skirt" },
+  { "name": "skirt.R.0", "parent": "hips", "at": [400, 502.5], "tip": [379, 602], "physics": "skirt" },
+  { "name": "skirt.R.1", "parent": "skirt.R.0", "at": [379, 602], "tip": [358.5, 701], "physics": "skirt" }
  ],
  "layers": [
   {
    "id": "back_hair",
    "role": "back_hair",
    "file": "layers/01_back_hair.png",
-   "bbox": [
-    240,
-    104,
-    623,
-    610
-   ],
+   "bbox": [240, 104, 623, 610],
    "z": -0.22
   },
   {
    "id": "leg_left",
    "role": "leg_left",
    "file": "layers/02_leg_left.png",
-   "bbox": [
-    432,
-    604,
-    537,
-    1132
-   ],
+   "bbox": [432, 604, 537, 1132],
    "z": -0.14
   },
   {
    "id": "leg_right",
    "role": "leg_right",
    "file": "layers/03_leg_right.png",
-   "bbox": [
-    327,
-    603,
-    432,
-    1132
-   ],
+   "bbox": [327, 603, 432, 1132],
    "z": -0.14
   },
   {
    "id": "arm_left",
    "role": "arm_left",
    "file": "layers/04_arm_left.png",
-   "bbox": [
-    481,
-    321,
-    668,
-    676
-   ],
+   "bbox": [481, 321, 668, 676],
    "z": -0.09
   },
   {
    "id": "arm_right",
    "role": "arm_right",
    "file": "layers/05_arm_right.png",
-   "bbox": [
-    196,
-    321,
-    383,
-    676
-   ],
+   "bbox": [196, 321, 383, 676],
    "z": -0.09
   },
   {
    "id": "skirt",
    "role": "skirt",
    "file": "layers/06_skirt.png",
-   "bbox": [
-    294,
-    485,
-    570,
-    720
-   ],
+   "bbox": [294, 485, 570, 720],
    "z": -0.05
   },
   {
    "id": "torso",
    "role": "torso",
    "file": "layers/07_torso.png",
-   "bbox": [
-    329,
-    292,
-    535,
-    550
-   ],
-   "z": 0.0
+   "bbox": [329, 292, 535, 550],
+   "z": 0
   },
   {
    "id": "neck",
    "role": "neck",
    "file": "layers/08_neck.png",
-   "bbox": [
-    367,
-    263,
-    496,
-    373
-   ],
+   "bbox": [367, 263, 496, 373],
    "z": 0.02
   },
   {
    "id": "scarf_tail",
    "role": "scarf_tail",
    "file": "layers/09_scarf_tail.png",
-   "bbox": [
-    439,
-    319,
-    525,
-    500
-   ],
+   "bbox": [439, 319, 525, 500],
    "z": 0.04
   },
   {
    "id": "scarf_wrap",
    "role": "scarf_wrap",
    "file": "layers/10_scarf_wrap.png",
-   "bbox": [
-    343,
-    275,
-    526,
-    377
-   ],
+   "bbox": [343, 275, 526, 377],
    "z": 0.06
   },
   {
    "id": "ear_left",
    "role": "ear_left",
    "file": "layers/11_ear_left.png",
-   "bbox": [
-    441,
-    70,
-    532,
-    195
-   ],
+   "bbox": [441, 70, 532, 195],
    "z": 0.07
   },
   {
    "id": "ear_right",
    "role": "ear_right",
    "file": "layers/12_ear_right.png",
-   "bbox": [
-    332,
-    71,
-    423,
-    195
-   ],
+   "bbox": [332, 71, 423, 195],
    "z": 0.07
   },
   {
    "id": "head_base",
    "role": "head_base",
    "file": "layers/13_head_base.png",
-   "bbox": [
-    357,
-    122,
-    507,
-    312
-   ],
+   "bbox": [357, 122, 507, 312],
    "z": 0.1
   },
   {
    "id": "side_lock_left",
    "role": "side_lock_left",
    "file": "layers/30_side_lock_left.png",
-   "bbox": [
-    449,
-    177,
-    525,
-    333
-   ],
+   "bbox": [449, 177, 525, 333],
    "z": 0.195
   },
   {
    "id": "side_lock_right",
    "role": "side_lock_right",
    "file": "layers/31_side_lock_right.png",
-   "bbox": [
-    330,
-    177,
-    407,
-    334
-   ],
+   "bbox": [330, 177, 407, 334],
    "z": 0.195
   },
   {
    "id": "front_bangs",
    "role": "front_bangs",
    "file": "layers/32_front_bangs.png",
-   "bbox": [
-    330,
-    103,
-    525,
-    240
-   ],
+   "bbox": [330, 103, 525, 240],
    "z": 0.215
   },
   {
    "id": "hair_bow",
    "role": "hair_bow",
    "file": "layers/33_hair_bow.png",
-   "bbox": [
-    467,
-    147,
-    541,
-    233
-   ],
+   "bbox": [467, 147, 541, 233],
    "z": 0.24
   },
   {
    "id": "blush",
    "role": "blush",
    "file": "layers/14_blush.png",
-   "bbox": [
-    384,
-    244,
-    480,
-    268
-   ],
+   "bbox": [384, 244, 480, 268],
    "z": 0.115
   },
   {
    "id": "eye_sclera_left",
    "role": "eye_sclera",
    "file": "layers/15_eye_sclera_left.png",
-   "bbox": [
-    434,
-    206,
-    494,
-    266
-   ],
+   "bbox": [434, 206, 494, 266],
    "z": 0.125
   },
   {
    "id": "iris_left",
    "role": "iris",
    "file": "layers/17_iris_left.png",
-   "bbox": [
-    434,
-    206,
-    494,
-    266
-   ],
+   "bbox": [434, 206, 494, 266],
    "z": 0.135,
    "clipMask": "eye_sclera_left"
   },
@@ -256,12 +184,7 @@
    "id": "catchlight_left",
    "role": "catchlight",
    "file": "layers/19_catchlight_left.png",
-   "bbox": [
-    434,
-    206,
-    494,
-    266
-   ],
+   "bbox": [434, 206, 494, 266],
    "z": 0.145,
    "clipMask": "eye_sclera_left"
   },
@@ -269,36 +192,21 @@
    "id": "eyelash_open_left",
    "role": "eyelash_open",
    "file": "layers/21_eyelash_open_left.png",
-   "bbox": [
-    434,
-    206,
-    494,
-    266
-   ],
+   "bbox": [434, 206, 494, 266],
    "z": 0.155
   },
   {
    "id": "eye_sclera_right",
    "role": "eye_sclera",
    "file": "layers/16_eye_sclera_right.png",
-   "bbox": [
-    368,
-    206,
-    428,
-    266
-   ],
+   "bbox": [368, 206, 428, 266],
    "z": 0.125
   },
   {
    "id": "iris_right",
    "role": "iris",
    "file": "layers/18_iris_right.png",
-   "bbox": [
-    368,
-    206,
-    428,
-    266
-   ],
+   "bbox": [368, 206, 428, 266],
    "z": 0.135,
    "clipMask": "eye_sclera_right"
   },
@@ -306,12 +214,7 @@
    "id": "catchlight_right",
    "role": "catchlight",
    "file": "layers/20_catchlight_right.png",
-   "bbox": [
-    368,
-    206,
-    428,
-    266
-   ],
+   "bbox": [368, 206, 428, 266],
    "z": 0.145,
    "clipMask": "eye_sclera_right"
   },
@@ -319,96 +222,56 @@
    "id": "eyelash_open_right",
    "role": "eyelash_open",
    "file": "layers/22_eyelash_open_right.png",
-   "bbox": [
-    368,
-    206,
-    428,
-    266
-   ],
+   "bbox": [368, 206, 428, 266],
    "z": 0.155
   },
   {
    "id": "eyelash_happy_left",
    "role": "eyelash_happy",
    "file": "layers/23_eyelash_happy_left.png",
-   "bbox": [
-    442,
-    222,
-    488,
-    241
-   ],
+   "bbox": [442, 222, 488, 241],
    "z": 0.16
   },
   {
    "id": "eyelash_happy_right",
    "role": "eyelash_happy",
    "file": "layers/24_eyelash_happy_right.png",
-   "bbox": [
-    375,
-    222,
-    421,
-    241
-   ],
+   "bbox": [375, 222, 421, 241],
    "z": 0.16
   },
   {
    "id": "eyebrow_left",
    "role": "eyebrow_left",
    "file": "layers/25_eyebrow_left.png",
-   "bbox": [
-    446,
-    198,
-    486,
-    211
-   ],
+   "bbox": [446, 198, 486, 211],
    "z": 0.17
   },
   {
    "id": "eyebrow_right",
    "role": "eyebrow_right",
    "file": "layers/26_eyebrow_right.png",
-   "bbox": [
-    377,
-    198,
-    417,
-    211
-   ],
+   "bbox": [377, 198, 417, 211],
    "z": 0.17
   },
   {
    "id": "mouth_open",
    "role": "mouth_open",
    "file": "layers/28_mouth_open.png",
-   "bbox": [
-    416,
-    268,
-    447,
-    287
-   ],
+   "bbox": [416, 268, 447, 287],
    "z": 0.165
   },
   {
    "id": "mouth_cat",
    "role": "mouth_cat",
    "file": "layers/29_mouth_cat.png",
-   "bbox": [
-    417,
-    272,
-    446,
-    279
-   ],
+   "bbox": [417, 272, 446, 279],
    "z": 0.165
   },
   {
    "id": "mouth_neutral",
    "role": "mouth_neutral",
    "file": "layers/27_mouth_neutral.png",
-   "bbox": [
-    417,
-    269,
-    447,
-    280
-   ],
+   "bbox": [417, 269, 447, 280],
    "z": 0.165
   }
  ]

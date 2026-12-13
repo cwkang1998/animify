@@ -79,9 +79,12 @@ function expectNeutral(d: FaceDrive): void {
   expect(Math.abs(d.yaw), 'yaw').toBeLessThan(0.03);
   expect(Math.abs(d.pitch), 'pitch').toBeLessThan(0.03);
   expect(Math.abs(d.roll), 'roll').toBeLessThan(0.02);
-  expect(d.eyeOpen, 'eyeOpen').toBeGreaterThan(0.95);
-  expect(d.eyeOpen, 'eyeOpen').toBeLessThan(1.05);
+  for (const key of ['eyeOpen', 'eyeOpenL', 'eyeOpenR'] as const) {
+    expect(d[key], key).toBeGreaterThan(0.95);
+    expect(d[key], key).toBeLessThan(1.05);
+  }
   expect(d.mouthOpen, 'mouthOpen').toBeLessThan(0.03);
+  for (const key of ['mouthWide', 'mouthForm', 'mouthShiftX', 'smile'] as const) expect(Math.abs(d[key]), key).toBeLessThan(0.05);
   expect(Math.abs(d.browRaise), 'browRaise').toBeLessThan(0.05);
   expect(Math.abs(d.gazeX), 'gazeX').toBeLessThan(0.05);
   expect(Math.abs(d.gazeY), 'gazeY').toBeLessThan(0.05);
@@ -91,7 +94,7 @@ function expectInRange(d: FaceDrive): void {
   for (const value of Object.values(d)) expect(Number.isFinite(value)).toBe(true);
   expect(d.weight).toBeGreaterThanOrEqual(0);
   expect(d.weight).toBeLessThanOrEqual(1);
-  for (const key of ['yaw', 'pitch', 'browRaise', 'gazeX', 'gazeY'] as const) {
+  for (const key of ['yaw', 'pitch', 'browRaise', 'gazeX', 'gazeY', 'mouthWide', 'mouthForm', 'mouthShiftX'] as const) {
     expect(d[key], key).toBeGreaterThanOrEqual(-1);
     expect(d[key], key).toBeLessThanOrEqual(1);
   }
@@ -100,8 +103,10 @@ function expectInRange(d: FaceDrive): void {
     expect(d[key], key).toBeLessThanOrEqual(1);
   }
   // 0 = closed, 1 = open, "a little above 1" = wide.
-  expect(d.eyeOpen).toBeGreaterThanOrEqual(0);
-  expect(d.eyeOpen).toBeLessThanOrEqual(1.2);
+  for (const key of ['eyeOpen', 'eyeOpenL', 'eyeOpenR'] as const) {
+    expect(d[key], key).toBeGreaterThanOrEqual(0);
+    expect(d[key], key).toBeLessThanOrEqual(1.2);
+  }
 }
 
 describe('poseFromMatrix', () => {
@@ -242,13 +247,13 @@ describe('FaceSolver', () => {
   it('keeps every output within its documented range for extreme input', () => {
     const s = new Session();
     const all = (v: number) => Object.fromEntries(
-      ['eyeBlinkLeft', 'eyeBlinkRight', 'eyeWideLeft', 'eyeWideRight', 'jawOpen', 'mouthSmileLeft', 'mouthSmileRight', 'browInnerUp', 'browOuterUpLeft', 'browOuterUpRight', 'browDownLeft', 'browDownRight', 'eyeLookOutLeft', 'eyeLookInRight', 'eyeLookInLeft', 'eyeLookOutRight', 'eyeLookUpLeft', 'eyeLookUpRight', 'eyeLookDownLeft', 'eyeLookDownRight'].map((k) => [k, v])
+      ['eyeBlinkLeft', 'eyeBlinkRight', 'eyeWideLeft', 'eyeWideRight', 'jawOpen', 'mouthSmileLeft', 'mouthSmileRight', 'mouthFrownLeft', 'mouthFrownRight', 'mouthStretchLeft', 'mouthStretchRight', 'mouthPucker', 'mouthFunnel', 'mouthLeft', 'mouthRight', 'browInnerUp', 'browOuterUpLeft', 'browOuterUpRight', 'browDownLeft', 'browDownRight', 'eyeLookOutLeft', 'eyeLookInRight', 'eyeLookInLeft', 'eyeLookOutRight', 'eyeLookUpLeft', 'eyeLookUpRight', 'eyeLookDownLeft', 'eyeLookDownRight'].map((k) => [k, v])
     );
     const extremes: RawFace[] = [];
     for (const yaw of [-179, -89, 0, 89, 179])
       for (const pitch of [-89, 0, 89])
         for (const roll of [-179, 0, 179])
-          for (const shapes of [all(0), all(1), { eyeLookOutLeft: 1, eyeLookInRight: 1, eyeLookUpLeft: 1, eyeLookUpRight: 1, browInnerUp: 1, browOuterUpLeft: 1, browOuterUpRight: 1, eyeWideLeft: 1, eyeWideRight: 1 }, { browDownLeft: 1, browDownRight: 1, eyeLookInLeft: 1, eyeLookOutRight: 1, eyeLookDownLeft: 1, eyeLookDownRight: 1 }])
+          for (const shapes of [all(0), all(1), { eyeLookOutLeft: 1, eyeLookInRight: 1, eyeLookUpLeft: 1, eyeLookUpRight: 1, browInnerUp: 1, browOuterUpLeft: 1, browOuterUpRight: 1, eyeWideLeft: 1, eyeWideRight: 1, eyeBlinkLeft: 1, mouthSmileLeft: 1, mouthSmileRight: 1, mouthStretchLeft: 1, mouthStretchRight: 1, mouthLeft: 1 }, { browDownLeft: 1, browDownRight: 1, eyeLookInLeft: 1, eyeLookOutRight: 1, eyeLookDownLeft: 1, eyeLookDownRight: 1, eyeBlinkRight: 1, mouthFrownLeft: 1, mouthFrownRight: 1, mouthPucker: 1, mouthFunnel: 1, mouthRight: 1 }])
             extremes.push({ matrix: headMatrix({ yaw, pitch, roll }), blendshapes: shapes, landmarks: [] });
     // Jump between extremes every frame, with brief losses, after a settled start.
     s.hold(3, face());
@@ -333,12 +338,130 @@ describe('FaceSolver', () => {
   it('with Auto off the resting face stays where it was set', () => {
     const s = new Session();
     s.solver.settings.autoCalibrate = false;
-    const saved: Calibration = { ...NO_CALIBRATION, yaw: REST_POSE.yaw! * DEG, pitch: REST_POSE.pitch! * DEG, roll: REST_POSE.roll! * DEG, blink: 0.2, jaw: 0.04 };
+    const saved: Calibration = { ...NO_CALIBRATION, yaw: REST_POSE.yaw! * DEG, pitch: REST_POSE.pitch! * DEG, roll: REST_POSE.roll! * DEG, blinkL: 0.22, blinkR: 0.18, jaw: 0.04 };
     s.solver.setCalibration(saved, true);
     const turned = { ...REST_POSE, yaw: REST_POSE.yaw! - 10 };
     const readouts = s.hold(40, face(turned));
     expect(readouts.every((r) => !r.learning)).toBe(true);
     expect(s.solver.calibration).toEqual(saved);
     expect(s.last.drive.yaw).toBeCloseTo(10 / 32, 2);
+  });
+});
+
+describe('FaceSolver mouth shape and single eyes', () => {
+  /** What MediaPipe scores on some relaxed faces: a slight smile, pout and sideways set of the lips. */
+  const RESTING_MOUTH = {
+    mouthSmileLeft: 0.18,
+    mouthSmileRight: 0.12,
+    mouthFrownLeft: 0.03,
+    mouthPucker: 0.14,
+    mouthFunnel: 0.04,
+    mouthStretchLeft: 0.06,
+    mouthStretchRight: 0.04,
+    mouthLeft: 0.07,
+  };
+
+  /** Holds `shapes` on the relaxed face for long enough to settle, returning the last drive. */
+  function pose(s: Session, shapes: Record<string, number>, seconds = 0.4): FaceDrive {
+    s.hold(seconds, face(REST_POSE, shapes));
+    return s.last.drive;
+  }
+
+  it('learns a relaxed mouth that scores a little of everything as neutral', () => {
+    const s = new Session();
+    s.hold(5, face(REST_POSE, RESTING_MOUTH));
+    expectNeutral(s.last.drive);
+    // Measured from that rest, a pucker still rounds her lips.
+    expect(pose(s, { ...RESTING_MOUTH, mouthPucker: 0.6 }).mouthWide).toBeLessThan(-0.5);
+    // Calibrate takes the same face as neutral at once.
+    pose(s, RESTING_MOUTH);
+    expect(s.solver.calibrate()).toBe(true);
+    expectNeutral(s.frame(face(REST_POSE, RESTING_MOUTH)).drive);
+  });
+
+  it('rounds her lips on a pucker or an O, and stretches them on an E or a smile', () => {
+    const s = settled();
+    expect(pose(s, { mouthPucker: 0.45, mouthFunnel: 0.2 }).mouthWide).toBeLessThan(-0.5);
+    expect(pose(s, { mouthFunnel: 0.5, jawOpen: 0.3 }).mouthWide).toBeLessThan(-0.3);
+    expect(pose(s, { mouthStretchLeft: 0.3, mouthStretchRight: 0.3 }).mouthWide).toBeGreaterThan(0.4);
+    expect(pose(s, { mouthSmileLeft: 0.6, mouthSmileRight: 0.6 }).mouthWide).toBeGreaterThan(0.4);
+    // Width is its own channel: a pucker moves neither the corners nor the jaw.
+    expect(Math.abs(pose(s, { mouthPucker: 0.6 }).mouthForm)).toBeLessThan(0.02);
+    expect(s.last.drive.mouthOpen).toBeLessThan(0.03);
+  });
+
+  it('turns the corners up on a smile and down on a frown', () => {
+    const s = settled();
+    const smiling = pose(s, { mouthSmileLeft: 0.6, mouthSmileRight: 0.6 });
+    expect(smiling.mouthForm).toBeGreaterThan(0.5);
+    expect(smiling.smile).toBeCloseTo(smiling.mouthForm, 6);
+    const frowning = pose(s, { mouthFrownLeft: 0.4, mouthFrownRight: 0.4 }, 0.8);
+    expect(frowning.mouthForm).toBeLessThan(-0.5);
+    expect(frowning.smile).toBe(0);
+    // A frown does not narrow the lips.
+    expect(Math.abs(frowning.mouthWide)).toBeLessThan(0.05);
+  });
+
+  it('shifts her mouth the way yours goes in the mirror, and the other way without it', () => {
+    const mirrored = settled();
+    // Lips moved to your own right: screen right in the mirror.
+    expect(pose(mirrored, { mouthRight: 0.4 }).mouthShiftX).toBeGreaterThan(0.4);
+    expect(pose(mirrored, { mouthLeft: 0.4 }).mouthShiftX).toBeLessThan(-0.4);
+
+    const plain = new Session();
+    plain.solver.settings.mirror = false;
+    plain.hold(5, face());
+    // Your right is image left, which is screen left without the mirror.
+    expect(pose(plain, { mouthRight: 0.4 }).mouthShiftX).toBeLessThan(-0.4);
+  });
+
+  it('winks the eye on your side of the mirror, and only that eye', () => {
+    const wink = (s: Session, shapes: Record<string, number>) => {
+      const readouts = s.hold(0.3, face(REST_POSE, shapes));
+      return {
+        minL: Math.min(...readouts.map((r) => r.drive.eyeOpenL)),
+        minR: Math.min(...readouts.map((r) => r.drive.eyeOpenR)),
+      };
+    };
+    const mirrored = settled();
+    // Your left eye is on the viewer's left in the mirror.
+    const left = wink(mirrored, { eyeBlinkLeft: 0.9 });
+    expect(left.minL).toBeLessThan(0.1);
+    expect(left.minR).toBeGreaterThan(0.95);
+    mirrored.hold(0.4, face());
+    const right = wink(mirrored, { eyeBlinkRight: 0.9 });
+    expect(right.minR).toBeLessThan(0.1);
+    expect(right.minL).toBeGreaterThan(0.95);
+
+    const plain = new Session();
+    plain.solver.settings.mirror = false;
+    plain.hold(5, face());
+    // Without the mirror your left eye is on image right.
+    const unmirrored = wink(plain, { eyeBlinkLeft: 0.9 });
+    expect(unmirrored.minR).toBeLessThan(0.1);
+    expect(unmirrored.minL).toBeGreaterThan(0.95);
+  });
+
+  it('does not flutter the eyes for a blink score hovering between 0.3 and 0.45', () => {
+    const s = settled();
+    const hovering = (t: number) => {
+      const blink = 0.375 + 0.075 * Math.sin(2 * Math.PI * 3 * t);
+      return face(REST_POSE, { eyeBlinkLeft: blink, eyeBlinkRight: blink });
+    };
+    for (const r of s.hold(2, hovering)) {
+      expect(r.drive.eyeOpenL).toBeGreaterThan(0.6);
+      expect(r.drive.eyeOpenR).toBeGreaterThan(0.6);
+    }
+  });
+
+  it('once shut, keeps an eye shut until it is clearly open again', () => {
+    const s = settled();
+    s.hold(0.15, face(REST_POSE, { eyeBlinkLeft: 0.9, eyeBlinkRight: 0.9 }));
+    // The same half-open score that leaves an open eye open leaves a shut eye shut.
+    const halfOpen = s.hold(0.5, face(REST_POSE, { eyeBlinkLeft: 0.45, eyeBlinkRight: 0.45 }));
+    for (const r of halfOpen.slice(3)) expect(Math.max(r.drive.eyeOpenL, r.drive.eyeOpenR)).toBeLessThan(0.1);
+    s.hold(0.3, face(REST_POSE, { eyeBlinkLeft: 0.3, eyeBlinkRight: 0.3 }));
+    expect(s.last.drive.eyeOpenL).toBeGreaterThan(0.9);
+    expect(s.last.drive.eyeOpenR).toBeGreaterThan(0.9);
   });
 });

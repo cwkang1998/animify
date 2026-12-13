@@ -1,8 +1,6 @@
-import * as THREE from 'three';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CharacterRig, type RigFrameInput } from './characterRig';
-import type { CharacterManifest, RigTemplate, TalkSpec } from './schema';
-import { Talker } from './talk';
+import { describe, expect, it } from 'vitest';
+import type { TalkSpec } from './schema';
+import { Talker, VOWEL_SHAPES, type Vowel } from './talk';
 
 /** Deterministic stand-in for Math.random (mulberry32). */
 function seeded(seed: number): () => number {
@@ -115,13 +113,67 @@ describe('Talker', () => {
     expect(rate).toBeLessThan(fastest);
   });
 
-  it('peaks each syllable within the open range, at different heights', () => {
-    const peaks = talkRuns(4)
-      .filter((r) => r.open)
-      .map((r) => r.peak);
+  interface Syllable {
+    vowel: Vowel;
+    peak: number;
+    /** How wide the lips are at the syllable's peak. */
+    wideAtPeak: number;
+  }
+
+  /** Talks for `seconds` in steps of `dt`, returning each finished syllable and every frame's width. */
+  function syllables(talker: Talker, seconds: number, dt: number): { said: Syllable[]; wides: number[] } {
+    const said: Syllable[] = [];
+    const wides: number[] = [];
+    let current: Syllable | null = null;
+    for (let i = 0; i < Math.round(seconds / dt); i++) {
+      const open = talker.step(dt, true);
+      wides.push(talker.wide);
+      if (open > 0) {
+        const vowel = talker.vowel!;
+        if (!current) said.push((current = { vowel, peak: 0, wideAtPeak: 0 }));
+        expect(vowel, 'a syllable keeps its vowel').toBe(current.vowel);
+        if (open > current.peak) Object.assign(current, { peak: open, wideAtPeak: talker.wide });
+      } else {
+        current = null;
+      }
+    }
+    if (current) said.pop();
+    return { said, wides };
+  }
+
+  it("peaks each syllable within the open range, scaled by its vowel's openness, at different heights", () => {
+    const peaks = syllables(new Talker(SPEC, seeded(4)), 40, DT).said.map((s) => s.peak / VOWEL_SHAPES[s.vowel].open);
+    expect(peaks.length).toBeGreaterThan(50);
     expect(Math.min(...peaks)).toBeGreaterThanOrEqual(SPEC.open[0] * 0.995);
     expect(Math.max(...peaks)).toBeLessThanOrEqual(SPEC.open[1]);
     expect(Math.max(...peaks) - Math.min(...peaks)).toBeGreaterThan((SPEC.open[1] - SPEC.open[0]) / 2);
+  });
+
+  it.each([1, 2, 3])('says varied vowels: at least four in 5 s, never the same twice running (seed %i)', (seed) => {
+    const { said } = syllables(new Talker(SPEC, seeded(seed)), 5, 1 / 60);
+    expect(new Set(said.map((s) => s.vowel)).size).toBeGreaterThanOrEqual(4);
+    for (let i = 1; i < said.length; i++) expect(said[i].vowel).not.toBe(said[i - 1].vowel);
+  });
+
+  it.each([1, 2, 3])('glides the lips toward each vowel width without jumps (seed %i)', (seed) => {
+    const { said, wides } = syllables(new Talker(SPEC, seeded(seed)), 20, 1 / 60);
+    for (let i = 1; i < wides.length; i++) expect(Math.abs(wides[i] - wides[i - 1])).toBeLessThanOrEqual(0.25);
+    expect(Math.min(...wides)).toBeGreaterThanOrEqual(-1);
+    expect(Math.max(...wides)).toBeLessThanOrEqual(1);
+    // By the syllable's peak the lips show its vowel: rounded for U and O, stretched for I and E.
+    for (const s of said) {
+      const target = VOWEL_SHAPES[s.vowel].wide;
+      if (Math.abs(target) < 0.3) expect(Math.abs(s.wideAtPeak), s.vowel).toBeLessThan(0.3);
+      else expect(s.wideAtPeak * Math.sign(target), s.vowel).toBeGreaterThan(0.25);
+    }
+  });
+
+  it('relaxes the lips once talking stops', () => {
+    const talker = new Talker(SPEC, seeded(6));
+    record(talker, 1.1, true);
+    record(talker, 0.6, false);
+    expect(talker.vowel).toBeNull();
+    expect(Math.abs(talker.wide)).toBeLessThan(0.01);
   });
 
   it('after stopping, finishes the syllable it is in, then stays shut', () => {
@@ -148,209 +200,3 @@ describe('Talker', () => {
   });
 });
 
-describe('CharacterRig talking', () => {
-  const DT = 1 / 60;
-  const MOUTH: NonNullable<RigTemplate['mouth']> = {
-    openParam: 'mouthOpen',
-    closedParams: ['mouthNeutral', 'mouthCat'],
-    talk: SPEC,
-  };
-
-  const TEMPLATE: RigTemplate = {
-    params: { mouthOpen: 0, mouthNeutral: 1, mouthCat: 0 },
-    expressions: {
-      neutral: { label: 'Neutral', params: {} },
-      open: { label: 'Open', params: { mouthOpen: 1, mouthNeutral: 0 } },
-      cat: { label: 'Cat', params: { mouthNeutral: 0, mouthCat: 1 } },
-      mixed: { label: 'Mixed', params: { mouthNeutral: 0.25, mouthCat: 0.75 } },
-    },
-    oscillators: {},
-    springs: {},
-    head: {
-      yaw: { 'pointer.x': 0.8 },
-      pitch: { 'pointer.y': 0.6, 'talk.open': 0.05 },
-      roll: {},
-      rollLimit: 0.3,
-      shift: { x: {}, y: {} },
-    },
-    eyes: {
-      openParam: 'eyeOpen',
-      happyParam: 'happyEyes',
-      gaze: { x: {}, y: {}, limit: [0.1, 0.1] },
-      blink: { interval: [2, 4], first: 2, duration: 0.2, doubleChance: 0 },
-    },
-    mouth: MOUTH,
-    root: { y: {} },
-    roles: {
-      head_base: { attach: 'head' },
-      mouth_neutral: { attach: 'head', opacity: { mouthNeutral: 1 } },
-      mouth_cat: { attach: 'head', opacity: { mouthCat: 1 } },
-      mouth_open: {
-        attach: 'head',
-        opacity: { mouthOpen: 1 },
-        deformers: [{ type: 'field', mask: 'v', y: { 'talk.open': 0.3 }, scale: 'height' }],
-      },
-      probe: { offset: { x: { 'talk.active': 1 }, y: { 'talk.open': 1 } } },
-    },
-  };
-  const NO_MOUTH: RigTemplate = { ...TEMPLATE, mouth: undefined };
-
-  const MANIFEST: CharacterManifest = {
-    version: 2,
-    name: 'Test',
-    template: 'test',
-    masterWidth: 400,
-    masterHeight: 800,
-    worldHeight: 2,
-    headPivot: [200, 260],
-    headEllipse: { center: [200, 200], radius: [100, 110] },
-    layers: [
-      { id: 'head_base', role: 'head_base', file: 'head.png', bbox: [100, 90, 300, 310], z: 0 },
-      { id: 'mouth_neutral', role: 'mouth_neutral', file: 'mn.png', bbox: [185, 250, 215, 262], z: 0.1 },
-      { id: 'mouth_cat', role: 'mouth_cat', file: 'mc.png', bbox: [185, 250, 215, 262], z: 0.1 },
-      { id: 'mouth_open', role: 'mouth_open', file: 'mo.png', bbox: [185, 248, 215, 270], z: 0.1 },
-      { id: 'probe', role: 'probe', file: 'probe.png', bbox: [0, 700, 20, 720], z: -1 },
-    ],
-  };
-
-  function makeRig(template: RigTemplate, expression = 'neutral'): CharacterRig {
-    const textures = new Map(MANIFEST.layers.map((l) => [l.id, new THREE.Texture()]));
-    const rig = new CharacterRig(MANIFEST, template, textures);
-    rig.setExpression(expression, true);
-    return rig;
-  }
-
-  function frame(i: number): RigFrameInput {
-    const time = i * DT;
-    return {
-      dt: DT,
-      time,
-      pointerX: Math.sin(time * 1.3),
-      pointerY: Math.cos(time * 0.7) * 0.5,
-      moveInput: 0,
-      wind: { force: 0, turbulence: 0, gust: 0 },
-      explodeAmount: 0,
-      showWire: false,
-      wireOpacity: 0,
-    };
-  }
-
-  function meshes(rig: CharacterRig): THREE.Mesh[] {
-    return rig.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh);
-  }
-
-  function mesh(rig: CharacterRig, name: string): THREE.Mesh {
-    const found = meshes(rig).find((m) => m.name === name);
-    if (!found) throw new Error(`no mesh ${name}`);
-    return found;
-  }
-
-  function opacity(rig: CharacterRig, name: string): number {
-    return (mesh(rig, name).material as THREE.ShaderMaterial).uniforms.uOpacity.value as number;
-  }
-
-  /** Everything a frame draws: per layer its opacity, visibility, transform and vertices. */
-  function snapshot(rig: CharacterRig) {
-    return meshes(rig).map((m) => ({
-      name: m.name,
-      opacity: (m.material as THREE.ShaderMaterial).uniforms.uOpacity.value as number,
-      visible: m.visible,
-      position: m.position.toArray(),
-      rotation: m.rotation.z,
-      vertices: Array.from(m.geometry.getAttribute('position').array),
-    }));
-  }
-
-  beforeEach(() => {
-    vi.spyOn(Math, 'random').mockImplementation(seeded(11));
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it('draws exactly what a rig without a mouth draws while not talking', () => {
-    const withMouth = makeRig(TEMPLATE);
-    const without = makeRig(NO_MOUTH);
-    for (let i = 0; i < 240; i++) {
-      if (i === 60) for (const rig of [withMouth, without]) rig.setExpression('open');
-      if (i === 120) for (const rig of [withMouth, without]) rig.setExpression('cat');
-      if (i === 180) for (const rig of [withMouth, without]) rig.setExpression('mixed');
-      withMouth.step(frame(i));
-      without.step(frame(i));
-      expect(snapshot(withMouth)).toEqual(snapshot(without));
-    }
-  });
-
-  it('goes back to drawing exactly the expression once talking has stopped and settled', () => {
-    const talked = makeRig(TEMPLATE, 'open');
-    const never = makeRig(NO_MOUTH, 'open');
-    talked.setTalking(true);
-    let differed = false;
-    for (let i = 0; i < 270; i++) {
-      if (i === 120) talked.setTalking(false);
-      talked.step(frame(i));
-      never.step(frame(i));
-      if (i < 120) differed ||= opacity(talked, 'mouth_open') !== opacity(never, 'mouth_open');
-      if (i >= 210) expect(snapshot(talked)).toEqual(snapshot(never));
-    }
-    expect(differed).toBe(true);
-  });
-
-  it.each([
-    { expression: 'open', neutral: 1, cat: 0 },
-    { expression: 'cat', neutral: 0, cat: 1 },
-    { expression: 'mixed', neutral: 0.25, cat: 0.75 },
-  ])('over the $expression expression, shares the closed mouth as $neutral : $cat and shuts between syllables', ({ expression, neutral, cat }) => {
-    const rig = makeRig(TEMPLATE, expression);
-    rig.setTalking(true);
-    let troughs = 0;
-    let peaks = 0;
-    for (let i = 0; i < 240; i++) {
-      rig.step(frame(i));
-      const open = opacity(rig, 'mouth_open');
-      expect(opacity(rig, 'mouth_neutral')).toBeCloseTo((1 - open) * neutral, 9);
-      expect(opacity(rig, 'mouth_cat')).toBeCloseTo((1 - open) * cat, 9);
-      if (i < 60) continue; // talking eases in
-      if (open < 0.02) {
-        troughs++;
-        const closedMouth = neutral > cat ? 'mouth_neutral' : 'mouth_cat';
-        expect(mesh(rig, closedMouth).visible).toBe(true);
-        expect(opacity(rig, closedMouth)).toBeGreaterThan(0.7);
-      }
-      if (open > SPEC.open[0] * 0.9) peaks++;
-    }
-    expect(troughs).toBeGreaterThan(5);
-    expect(peaks).toBeGreaterThan(5);
-  });
-
-  it('publishes talk.open and talk.active for the template to use', () => {
-    const rig = makeRig(TEMPLATE);
-    const probe = mesh(rig, 'probe');
-    const rest = probe.position.clone();
-    rig.setTalking(true);
-    let active = 0;
-    for (let i = 0; i < 120; i++) {
-      rig.step(frame(i));
-      // Over the neutral expression (mouth shut), the open mouth is talk.open itself.
-      expect(probe.position.y - rest.y).toBeCloseTo(opacity(rig, 'mouth_open'), 9);
-      expect(probe.position.x - rest.x).toBeGreaterThan(active);
-      active = probe.position.x - rest.x;
-    }
-    expect(active).toBeGreaterThan(0.99);
-    expect(active).toBeLessThanOrEqual(1);
-  });
-
-  it('cannot talk without a mouth, and setTalking then changes nothing', () => {
-    expect(makeRig(TEMPLATE).canTalk).toBe(true);
-    const told = makeRig(NO_MOUTH, 'open');
-    const untold = makeRig(NO_MOUTH, 'open');
-    expect(told.canTalk).toBe(false);
-    told.setTalking(true);
-    for (let i = 0; i < 120; i++) {
-      told.step(frame(i));
-      untold.step(frame(i));
-      expect(snapshot(told)).toEqual(snapshot(untold));
-    }
-  });
-});

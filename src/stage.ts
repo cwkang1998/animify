@@ -74,7 +74,12 @@ const FACE_CHANNELS: Array<[keyof FaceDrive, number]> = [
   ['pitch', FACE_OMEGA.head],
   ['roll', FACE_OMEGA.head],
   ['eyeOpen', FACE_OMEGA.fast],
+  ['eyeOpenL', FACE_OMEGA.fast],
+  ['eyeOpenR', FACE_OMEGA.fast],
   ['mouthOpen', FACE_OMEGA.fast],
+  ['mouthWide', FACE_OMEGA.fast],
+  ['mouthShiftX', FACE_OMEGA.fast],
+  ['mouthForm', FACE_OMEGA.slow],
   ['smile', FACE_OMEGA.slow],
   ['browRaise', FACE_OMEGA.slow],
   ['gazeX', FACE_OMEGA.fast],
@@ -157,6 +162,13 @@ export class Live2DStage {
   private readonly petals: Petal[] = [];
 
   private rig!: CharacterRig;
+  private characterManifest!: CharacterManifest;
+  private characterDir = '';
+  /** Character textures by file (relative to the character folder) and templates by name, kept for rebuilds. */
+  private readonly characterTextures = new Map<string, THREE.Texture>();
+  private readonly templates = new Map<string, RigTemplate>();
+  private expression: string | null = null;
+  private talking = false;
   private sceneManifest!: SceneManifest;
   /** Plane size at the reference depth, before the viewport-aspect cover scale. */
   private bgRefSize = new THREE.Vector2();
@@ -178,7 +190,7 @@ export class Live2DStage {
 
   private faceTarget: FaceDrive = { ...NEUTRAL_FACE };
   private readonly face: FaceDrive = { ...NEUTRAL_FACE };
-  private readonly faceVel: FaceDrive = { ...NEUTRAL_FACE, eyeOpen: 0 };
+  private readonly faceVel: FaceDrive = { ...NEUTRAL_FACE, eyeOpen: 0, eyeOpenL: 0, eyeOpenR: 0 };
   private framing: BustFraming = { zoom: 1, offsetY: 0 };
   private backdrop: Backdrop = { kind: 'scene' };
 
@@ -232,30 +244,27 @@ export class Live2DStage {
       fetchJson<CharacterManifest>(`${charDir}/character.json`),
       fetchJson<SceneManifest>(`${sceneDir}/scene.json`),
     ]);
-    if (manifest.version !== 2) throw new Error(`${charDir}/character.json: expected version 2`);
+    if (manifest.version !== 3) throw new Error(`${charDir}/character.json: expected version 3`);
     if (sceneManifest.version !== 2) throw new Error(`${sceneDir}/scene.json: expected version 2`);
-    const template = await fetchJson<RigTemplate>(
-      `./rig_templates/${checkId('rig template', manifest.template)}.json`
-    );
+    const template = await this.loadTemplate(manifest.template);
     this.sceneManifest = sceneManifest;
+    this.characterDir = charDir;
 
     const total = manifest.layers.length + sceneManifest.planes.length;
     let loaded = 0;
     const loadTexture = async (url: string): Promise<THREE.Texture> => {
-      const tex = await loadTextureWithRetry(url);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+      const tex = await this.loadTexture(url);
       onProgress?.(++loaded, total);
       return tex;
     };
-    const [charTextures, bgTextures] = await Promise.all([
-      Promise.all(manifest.layers.map((l) => loadTexture(`${charDir}/${l.file}`))),
+    const [, bgTextures] = await Promise.all([
+      Promise.all(
+        manifest.layers.map(async (l) => this.characterTextures.set(l.file, await loadTexture(`${charDir}/${l.file}`)))
+      ),
       Promise.all(sceneManifest.planes.map((p) => loadTexture(`${sceneDir}/${p.file}`))),
     ]);
 
-    const texById = new Map(manifest.layers.map((l, i) => [l.id, charTextures[i]]));
-    this.rig = new CharacterRig(manifest, template, texById, { groundOffsetY: sceneManifest.groundOffsetY });
-    this.scene.add(this.rig.group);
+    this.useCharacter(manifest, template);
     this.buildBackground(bgTextures);
     if (sceneManifest.particles?.kind === 'petals' && !this.reducedMotion.matches) {
       this.buildPetals(sceneManifest.particles.count, sceneManifest.particles.colors);
@@ -265,6 +274,71 @@ export class Live2DStage {
 
     this.clock.start();
     this.renderer.setAnimationLoop(this.frame);
+  }
+
+  /** The loaded character's manifest, as the rig was last built from it. */
+  public get manifest(): CharacterManifest {
+    return this.characterManifest;
+  }
+
+  /** The character's rig, for the Rig view (bone poses, weights, signals). */
+  public get characterRig(): CharacterRig {
+    return this.rig;
+  }
+
+  /**
+   * Rebuilds the character from an edited manifest, reusing the textures and
+   * templates already loaded (and loading any new ones). Keeps her place, her
+   * expression and whether she is talking. On an error the old rig stays.
+   */
+  public async rebuildCharacter(manifest: CharacterManifest): Promise<void> {
+    const template = await this.loadTemplate(manifest.template);
+    await Promise.all(
+      manifest.layers
+        .filter((l) => !this.characterTextures.has(l.file))
+        .map(async (l) => this.characterTextures.set(l.file, await this.loadTexture(`${this.characterDir}/${l.file}`)))
+    );
+    const old = this.rig;
+    this.useCharacter(manifest, template);
+    this.rig.setWalkPosition(old.walkX);
+    this.scene.remove(old.group);
+    old.dispose();
+  }
+
+  /** Master pixels to the rig group's space (where bonePoses are; the group itself sits at the walk position). */
+  public masterToWorld(p: readonly [number, number]): [number, number] {
+    return this.rig.masterToGroup(p);
+  }
+
+  public worldToMaster(p: readonly [number, number]): [number, number] {
+    return this.rig.groupToMaster(p);
+  }
+
+  private async loadTexture(url: string): Promise<THREE.Texture> {
+    const tex = await loadTextureWithRetry(url);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    return tex;
+  }
+
+  private async loadTemplate(name: string): Promise<RigTemplate> {
+    let template = this.templates.get(name);
+    if (!template) {
+      template = await fetchJson<RigTemplate>(`./rig_templates/${checkId('rig template', name)}.json`);
+      this.templates.set(name, template);
+    }
+    return template;
+  }
+
+  /** Builds the rig from cached textures and puts it on stage. */
+  private useCharacter(manifest: CharacterManifest, template: RigTemplate): void {
+    const textures = new Map(manifest.layers.map((l) => [l.id, this.characterTextures.get(l.file)!]));
+    const rig = new CharacterRig(manifest, template, textures, { groundOffsetY: this.sceneManifest.groundOffsetY });
+    if (this.expression) rig.setExpression(this.expression, true);
+    rig.setTalking(this.talking);
+    this.rig = rig;
+    this.characterManifest = manifest;
+    this.scene.add(rig.group);
   }
 
   // -------------------------------------------------------------------------
@@ -291,8 +365,6 @@ export class Live2DStage {
         restX: 0,
         restY: STAGE_CAM_Y,
         restZ: plane.z,
-        pivotNormX: 0.5,
-        pivotNormY: 0.5,
         segX: plane.grid[0],
         segY: plane.grid[1],
         material: createBackgroundPlaneMaterial(textures[idx], idx === 0),
@@ -423,6 +495,7 @@ export class Live2DStage {
   }
 
   public setExpression(expr: string, instant = false): void {
+    this.expression = expr;
     this.rig.setExpression(expr, instant);
   }
 
@@ -436,6 +509,7 @@ export class Live2DStage {
   }
 
   public setTalking(on: boolean): void {
+    this.talking = on;
     this.rig.setTalking(on);
   }
 
@@ -559,7 +633,7 @@ export class Live2DStage {
     // While no face drives her, settle the features at rest for the next face.
     if (this.face.weight < 1e-3 && this.faceTarget.weight === 0) {
       Object.assign(this.face, NEUTRAL_FACE, { weight: this.face.weight });
-      Object.assign(this.faceVel, NEUTRAL_FACE, { eyeOpen: 0, weight: this.faceVel.weight });
+      Object.assign(this.faceVel, NEUTRAL_FACE, { eyeOpen: 0, eyeOpenL: 0, eyeOpenR: 0, weight: this.faceVel.weight });
     }
   }
 

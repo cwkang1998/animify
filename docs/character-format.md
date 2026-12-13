@@ -1,16 +1,20 @@
 # Animify character format
 
-This is the format Animify loads characters from, version 2. It is written for
+This is the format Animify loads characters from, version 3. It is written for
 anyone producing characters from another tool: a converter from layered art,
 a Spine or Inochi2D project, or a script.
 
 A character is a **package**: a manifest, `character.json`, plus one PNG per
-layer. The manifest is the file the runtime reads from
-`public/characters/<id>/character.json`, so a package needs no conversion to
-install. Its types are defined in [`src/rig/schema.ts`](../src/rig/schema.ts)
-(`CharacterManifest`); the JSON Schema
+layer. The manifest lists the layers and a **skeleton** of bones drawn on the
+same canvas; a **rig template** (shared by many characters) says which bones
+each kind of layer binds to and how the bones move. The manifest is the file the
+runtime reads from `public/characters/<id>/character.json`, so a package needs
+no conversion to install. Its types are defined in
+[`src/rig/schema.ts`](../src/rig/schema.ts) (`CharacterManifest`,
+`RigTemplate`); the JSON Schemas
 [`public/schemas/character.schema.json`](../public/schemas/character.schema.json)
-is generated from them and gives every field's type.
+and [`rig-template.schema.json`](../public/schemas/rig-template.schema.json)
+are generated from them (`npm run schema`) and give every field's type.
 
 ## Package layout
 
@@ -54,7 +58,8 @@ leaves no partial character. Open the character with `?character=<id>`.
 All positions in the manifest are in **master pixels**: the pixels of one
 full-body drawing of the character (the master canvas), `masterWidth` wide and
 `masterHeight` tall. The origin is the top-left corner; x grows to the right, y
-grows down.
+grows down. Layer boxes and bone joints share these coordinates, so a joint is
+read straight off the art.
 
 - **bbox** `[x0, y0, x1, y1]` places a layer: its texture is stretched to fill
   that rectangle exactly, so the texture may have any resolution (2-4 times the
@@ -71,20 +76,19 @@ grows down.
   (0.14 world units per unit of `z`) that gives parallax when the camera
   moves, and the Layers view fans the layers out in this order. Koharu's
   values run from -0.22 (back hair) to 0.24 (hair bow).
-- **pivot** `[u, v]` is a point inside the layer's box as fractions of its
-  width and height, top-left origin: `[0.5, 0]` is the middle of the top edge.
-  Rotations (hinges, the role's `rotation`) turn about it. Default: the role's
-  `pivot`, else `[0.5, 0.5]`.
 - **grid** `[columns, rows]` is how finely the layer's mesh is subdivided for
-  deformation. Default: the role's `grid`, else `[16, 16]`.
-- **headPivot** `[x, y]` is the point the head rolls about, in master pixels,
-  usually the chin or the top of the neck.
+  deformation (at least 16 each way). Vertex `i` sits at row
+  `floor(i / (columns + 1))`, column `i % (columns + 1)`, row 0 at the top;
+  explicit skin weights name vertices this way. Default: the role's `grid`,
+  else `[16, 16]`.
 - **headEllipse** is the rounded surface the head turns on: when the head yaws
-  or pitches, each point of a head layer slides by its depth on this ellipsoid,
-  so the middle of the face travels further than its outline. Default: the box
-  of the `head_base` layer (the layer with id `head_base`, else the first with
-  role `head_base`), with its radii enlarged by 8%. Without either, the head
-  turns flat and the runtime logs a warning.
+  or pitches, each point bound to the `head` bone slides by its depth on this
+  ellipsoid, so the middle of the face travels further than its outline.
+  Default: the box of the `head_base` layer (the layer with id `head_base`,
+  else the first with role `head_base`), with its radii enlarged by 8%. Without
+  either, the head turns flat and the runtime logs a warning.
+- **Angles** in the rig are radians, counter-clockwise on screen. Rig offsets
+  (`bones.<name>.x`, deformers) are in world units with y up.
 
 ## Manifest fields
 
@@ -95,13 +99,13 @@ check and complete it. The importer sets it on install.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `version` | yes | Always `2`. See [Versioning](#versioning). |
+| `version` | yes | Always `3`. See [Versioning](#versioning). |
 | `name` | yes | Display name. |
 | `template` | yes | Rig template: `public/rig_templates/<template>.json`. Only `a-z`, `0-9`, `_` and `-`. |
 | `masterWidth`, `masterHeight` | yes | Size of the master canvas, in pixels. |
 | `worldHeight` | no | Height of the master canvas in world units. Default 1.84. |
-| `headPivot` | yes | `[x, y]`: the point the head rolls about. |
 | `headEllipse` | no | `{ "center": [x, y], "radius": [rx, ry] }`: the surface the head turns on. Default: from `head_base`, see above. |
+| `skeleton` | yes | The bones, parents before children, exactly one root. See [Skeleton](#skeleton). |
 | `layers` | yes | The layers, in any order (`z` decides the drawing order). |
 | `rig` | no | Overrides of the template for this character. See [Rig overrides](#rig-overrides). |
 
@@ -110,13 +114,13 @@ Each layer:
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `id` | yes | Unique within the character. Other layers refer to it (`clipMask`). |
-| `role` | yes | Key into the template's `roles`: what the layer is and how it moves. See [Roles](#roles). |
+| `role` | yes | Key into the template's `roles`: what the layer is, which bones it binds to, how it is reshaped. See [Roles](#roles). |
 | `file` | yes | PNG texture, relative to `character.json`, separated by `/`. |
 | `bbox` | yes | `[x0, y0, x1, y1]` with `x0 < x1` and `y0 < y1`. |
 | `z` | yes | Drawing order and depth. |
-| `pivot` | no | `[u, v]` in the box. Default: the role's, else `[0.5, 0.5]`. |
 | `grid` | no | `[columns, rows]`. Default: the role's, else `[16, 16]`. |
 | `clipMask` | no | Id of the layer whose alpha clips this one. See [Pairs and shared boxes](#pairs-and-shared-boxes). |
+| `skin` | no | `{ "bones"?: [...], "weights"?: { "<bone>": { "v": [...], "w": [...] } } }`: bones replacing the role's `skin`, and explicit weights. See [Skinning](#skinning). |
 | `rig` | no | Overrides of this layer's role. See [Rig overrides](#rig-overrides). |
 
 Textures are PNGs with straight (not premultiplied) alpha, in sRGB. Pixels
@@ -125,36 +129,151 @@ than black, or scaled edges show dark fringes; the importer's own pipeline
 fills them this way.
 
 Draw each part complete, including what other parts cover (the neck under the
-chin, the forehead under the bangs): turning and swaying reveal it.
+chin, the forehead under the bangs, the top of a side lock under the fringe):
+turning and swaying reveal it.
+
+## Skeleton
+
+The skeleton is a list of bones drawn on the master canvas. Its **rest pose is
+the drawing**: with every input at rest, every layer is drawn exactly where its
+box puts it.
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `name` | yes | Unique. Role `skin` lists, template `bones` and explicit weights refer to it. The bone named `head` carries the head turn. |
+| `parent` | all but the root | A bone listed earlier. |
+| `at` | yes | The joint `[x, y]`: where the bone turns about. |
+| `tip` | no | The bone's end `[x, y]`: its direction and length. Without it the bone is a point (weighted by distance to its joint; it cannot have physics). |
+| `depth` | no | For bones whose parent is `head`: how far in front of (+) or behind (-) the face surface the joint sits, in head radii, like a role's `depthBias`. Give it the `depthBias` of the layers it carries. Default 0. |
+| `physics` | no | Name of a template [physics preset](#physics): the bone swings. Needs a `tip`. |
+
+Each bone's rest frame sits at its joint with axes along the canvas; the runtime
+derives the rest transforms and their inverses from the joints (a vertex moves
+by `S = W · B⁻¹`, the bone's world transform times its inverse rest transform),
+so no matrices are stored.
+
+**Sides** in bone names are the character's own, as in layer ids: `.L` is her
+left (on the viewer's right when she faces the viewer).
+
+**Bones hanging off the head.** A bone whose parent is `head` (hair, ears, a
+bow) moves its joint by the head turn at the joint's rest point and `depth`,
+and carries its layers along whole: the far end of a side lock follows its
+root instead of staying pinned while the root slides.
+
+### anime_humanoid bones
+
+The `anime_humanoid` template binds its roles to these bones. A character may
+leave bones out: a role's missing bones are dropped, and a layer left with none
+binds to the root (with a warning).
+
+| Bones | Parent | What they carry and how they move |
+| --- | --- | --- |
+| `root` | | Everything. Bobs with the walk; sinks with the Shy hunch. |
+| `hips` | `root` | Legs, skirt top. Shifts a little with the body's tilt. |
+| `spine`, `chest` | `hips`, `spine` | Torso. Lean with the head's roll after a beat (20% at the waist, 80% at the chest); the chest turns with the head's yaw and rises with the breath. |
+| `neck` | `chest` | Lower neck, scarf wrap, scarf tail. |
+| `head` | `neck` | Face, eyes, mouth, brows, bangs, the top of the neck and of the back hair. Turns on the head ellipse; its `rotate` is the head's roll. |
+| `thigh.L/R`, `shin.L/R` | `hips`, thigh | Legs: swing at the hip and bend at the knee while walking. |
+| `upperArm.L/R`, `foreArm.L/R` | `chest`, upper arm | Arms: swing at the shoulder, bend at the elbow; `upperArm.L` waves in the Wave expression. |
+| `hair.back.0..2` | `head`, then each other | Back hair below the jaw (physics `hair`). |
+| `lock.L/R.0..1` | `head`, then each other | Side locks below the fringe (physics `lock`). |
+| `ear.L/R` | `head` | Ears (physics `ear`); twitch now and then. |
+| `bow` | `head` | Hair ornament (physics `bow`). |
+| `scarf.0..1` | `neck`, then each other | Hanging end of the scarf (physics `scarf`). |
+| `skirt.L/R.0..1` | `hips`, then each other | Skirt, left and right halves (physics `skirt`); swish with the stride. |
+
+### Building a skeleton
+
+`node scripts/autorig.ts public/characters/<id>/character.json` drafts a
+skeleton for a character whose layers use the `anime_humanoid` roles, from the
+layers' boxes and the alpha of their PNGs: the body column from the leg, torso,
+neck and head shapes (the head joint just under the chin), two-bone limbs
+along each limb's middle line, and the physics chains along the hanging parts
+(a side lock's root where it comes out from under the fringe). It prints the
+bones; `--write` stores them and makes the manifest version 3; `--preview
+out.png` draws them over the layers at rest so you can check each joint against
+the art. Edit `at`/`tip` by hand where the draft is off.
+
+## Skinning
+
+Each layer binds to bones by linear blend skinning: every vertex follows up to
+four bones by weights that sum to 1.
+
+- **Which bones.** The role's `skin` (or the layer's own `skin.bones`). One bone
+  makes the layer rigid on it.
+- **Automatic weights.** For each vertex the distance to every candidate bone's
+  rest segment is measured as the distance beyond its ends plus a quarter of the
+  distance from its line, so along a chain the bones hand over in bands across
+  the part. The nearest bone gets 1; another bone gets
+  `1 - smoothstep(0, band, its distance - the nearest's)`, where `band` is 30%
+  of the shorter of the two bones (at least 4 px); the heaviest four are kept
+  and normalised. A point bone is measured from its joint.
+- **Explicit weights.** `"skin": { "weights": { "head": { "v": [0, 1, 17], "w": [1, 1, 0.5] } } }`
+  sets the `head` weight of vertices 0, 1 and 17 (numbered as in
+  [grid](#coordinate-system)) before the four heaviest are kept and normalised.
+  A bone named only here joins the layer's bones for those vertices.
+- **The head turn.** For the `head` bone, a vertex first slides on the head
+  ellipse by its depth there plus the role's `depthBias` (in head radii: front
+  hair +0.2, back hair -0.25), then follows the head bone. A layer bound to
+  `neck` and `head` keeps its top on the chin, wherever the head turns.
+- **Deformers** (`field`, `wave`) reshape a layer in its rest space first, so a
+  blink or a mouth shape moves with the bones.
+
+## Physics
+
+A bone with `physics` swings from its joint: the template's preset of that name
+sets how. Physics steps at a fixed 120 Hz (at most 8 steps a frame), so it moves
+the same at 30, 60 or 144 fps, and a bone whose state stops being finite is put
+back at rest.
+
+| Field | Meaning |
+| --- | --- |
+| `stiffness` | Pull (1/s²) of the tip toward its rest direction as the parent holds it. |
+| `gravity` | Pull (1/s²) toward its rest direction on the canvas. With the parent turned by an angle the bone settles at `angle × stiffness / (stiffness + gravity)`: a tilted head's hair hangs closer to straight down. The drawn pose is always the resting pose. |
+| `drag` | Fraction of the tip's speed relative to its joint lost per 1/60 s. |
+| `wind` | Push toward screen right per unit of air speed (`wind.force` less `walk.vel`), in bone lengths per s²: hair streams in the wind and trails a walk. |
+| `maxAngle` | Furthest the bone turns from where its parent holds it, radians. |
+
+What moves a physics bone: its joint moving (head turn, roll, walk, body lean,
+the walking bob), the wind, walking speed, and the bone's own `rotate` channel,
+which turns where it is pulled to (an ear twitch). A bone below a physics bone
+hangs from its swinging tip.
+
+`anime_humanoid`'s presets, and why:
+
+| Preset | stiffness | gravity | drag | wind | maxAngle | Why |
+| --- | --- | --- | --- | --- | --- | --- |
+| `hair` | 80 | 40 | 0.2 | 8 | 0.3 | A 3-bone chain: after a head turn the tip peaks about 0.25 s after the head stops, overshoots and settles within a second, each bone after the one above; hangs two thirds of the head's tilt per bone. |
+| `lock` | 140 | 50 | 0.22 | 25 | 0.35 | Shorter strands swing faster and stay close to the face. |
+| `ear` | 160 | 0 | 0.25 | 2 | 0.3 | Ears are stiff and stand with the head (no gravity); twitches and quick turns wobble them. |
+| `bow` | 120 | 30 | 0.2 | 25 | 0.4 | A light ribbon on one bone: jiggles, lifts in a gust. |
+| `scarf` | 70 | 40 | 0.18 | 20 | 0.45 | A heavy cloth end: swings slowly, streams in the wind. |
+| `skirt` | 120 | 30 | 0.25 | 9 | 0.2 | Stiff pleats: small, well-damped swish. |
 
 ## Roles
 
 The runtime never refers to a layer by its id. A layer's `role` selects an
-entry of the template's `roles`, which says how layers of that role move:
+entry of the template's `roles`:
 
-- `attach`: `head` layers turn, roll and pitch with the head; `body` layers do
-  not.
-- `depthBias`: for head layers, how far in front of (+) or behind (-) the face
-  surface the layer sits, in head radii, so front hair leads the face when it
-  turns and back hair trails it.
-- `followHead`: for body layers, a mask (like a deformer's) of how much each
-  point rides with the head, 0 to 1. The template's neck uses it so the part
-  tucked under the chin moves with the head and the shoulders stay put, which
-  keeps the chin joined to the neck at any turn, nod or tilt.
-- `turnRigid`: for head layers that hang off the head (side locks, ears, a
-  bow, back hair), turn the whole layer by the head turn at its pivot instead
-  of point by point on the head's surface, so the far end follows its root;
-  the layer's springs give the lag.
-- `pivot`, `grid`: defaults for layers of the role.
-- `offset`, `rotation`, `opacity`: movement, rotation and opacity driven by
-  signals (see [Rig templates](#rig-templates)).
+- `skin`: the bones its layers bind to (see [Skinning](#skinning)).
+- `depthBias`: for layers bound to `head`, how far in front of (+) or behind
+  (-) the face surface the layer sits, in head radii.
+- `opacity`: a weighted sum of signals, clamped to 0..1.
 - `eye`: the layer moves with the gaze inside its clip mask (iris, highlight).
-- `deformers`: mesh deformations (sway, hinge, ripple).
+- `grid`: default mesh subdivision for layers of the role.
+- `deformers`: `field` (displace by a mask) and `wave` (travelling ripple),
+  applied in the layer's rest space before skinning.
+- `boxWith`: an importer hint for shared boxes; the runtime ignores it.
 
 Several layers may share a role; they move alike. A character may leave roles
 out (no ears, no scarf): their motion is simply absent. A layer whose role the
-template does not define is drawn static, in place; the importer and the
-runtime warn about it, and the character still loads.
+template does not define binds to the root; the importer and the runtime warn
+about it, and the character still loads.
+
+**Per-eye signals.** In layers whose id ends in `_left` or `_right`, the role's
+`eye.open`, `eye.blink`, `eye.openLid` and `eye.happyLid` read that eye's own
+signal (`eye.openR` for `_left`, which is on the viewer's right), so a tracked
+wink closes one eye.
 
 Sides are the **character's own**: `eye_sclera_left` is her left eye, which is
 on the viewer's right when she faces the viewer.
@@ -166,38 +285,38 @@ come in pairs (eye white, iris, highlight, lashes) have one role for both
 sides; the layer id carries the side (`iris_left`, `iris_right`). Parts that
 move differently per side have a role per side (`arm_left`, `arm_right`).
 
-| Role | The part | How it moves |
-| --- | --- | --- |
-| `back_hair` | Hair behind the head and shoulders | Head; sways with wind, walking and head turns. |
-| `leg_left`, `leg_right` | A leg, hip to foot | Body; swings at the hip and bends at the knee while walking. |
-| `arm_left`, `arm_right` | An arm, shoulder to hand | Body; swings at the shoulder and bends at the elbow; `arm_left` waves in the Wave expression. |
-| `skirt` | Skirt | Body; flutters with wind and walking. |
-| `torso` | Upper body | Body; breathes and leans. |
-| `neck` | Neck | Body; moves with the torso. |
-| `scarf_wrap` | Scarf around the neck | Body; follows the torso. |
-| `scarf_tail` | Hanging end of a scarf | Body; swings on a spring and flutters. |
-| `ear_left`, `ear_right` | Ear on top of the head (animal ears) | Head; bends on springs, twitches, perks up or droops with the expression. |
-| `head_base` | Face and head, without hair in front | Head; the surface everything on the face turns on. |
-| `blush` | Cheek blush | Head; opacity follows the `blush` param (55% at rest). |
-| `eye_sclera` | Eye white | Head; closes when blinking; the clip mask of the iris and highlight. |
-| `iris` | Iris and pupil, drawn whole | Head; follows the gaze inside the eye white. |
-| `catchlight` | Highlight on the iris | Head; follows the gaze a little less than the iris, shimmers and grows in some expressions. |
-| `eyelash_open` | Upper lash line of the open eye | Head; closes with the eye white when blinking. |
-| `eyelash_happy` | Closed, upward-curved eye (`^ ^`) | Head; shown in happy-eye expressions and at the bottom of a blink. |
-| `eyebrow_left`, `eyebrow_right` | An eyebrow | Head; raises and tilts with the expression. |
-| `mouth_neutral` | Closed mouth | Head; shown at rest. |
-| `mouth_open` | Open mouth | Head; shown in open-mouth expressions and while talking. |
-| `mouth_cat` | Closed cat mouth (`:3`) | Head; shown in the Cozy, Curious and Shy expressions. |
-| `side_lock_left`, `side_lock_right` | Lock of hair hanging beside the face | Head; sways on springs. |
-| `front_bangs` | Fringe over the forehead | Head; in front of the face, sways. |
-| `hair_bow` | Ornament on the head | Head; bobs on a spring. |
+| Role | The part | Bones | How it moves |
+| --- | --- | --- | --- |
+| `back_hair` | Hair behind the head and shoulders | `head`, `hair.back.*` | Rides the head at the top; below the jaw it swings on its chain, hangs when she tilts, streams in wind; ripples in gusts. |
+| `leg_left`, `leg_right` | A leg, hip to foot | `thigh.*`, `shin.*` | Swings at the hip and bends at the knee while walking. |
+| `arm_left`, `arm_right` | An arm, shoulder to hand | `upperArm.*`, `foreArm.*` | Swings at the shoulder and bends at the elbow; `arm_left` waves in the Wave expression. |
+| `skirt` | Skirt | `hips`, `skirt.*` | Swishes with the stride and the wind; flares while walking. |
+| `torso` | Upper body | `spine`, `chest` | Breathes, leans and turns after the head. |
+| `neck` | Neck | `neck`, `head` | Its top stays on the chin; its base on the shoulders. |
+| `scarf_wrap` | Scarf around the neck | `neck` | Follows the shoulders. |
+| `scarf_tail` | Hanging end of a scarf | `neck`, `scarf.*` | Swings and flutters. |
+| `ear_left`, `ear_right` | Ear on top of the head (animal ears) | `head`, `ear.*` | Wobbles with head moves, twitches, perks up or droops with the expression. |
+| `head_base` | Face and head, without hair in front | `head` | The surface everything on the face turns on. |
+| `blush` | Cheek blush | `head` | Opacity follows the `blush` param (55% at rest). |
+| `eye_sclera` | Eye white | `head` | Closes when blinking, per eye; the clip mask of the iris and highlight. |
+| `iris` | Iris and pupil, drawn whole | `head` | Follows the gaze inside the eye white. |
+| `catchlight` | Highlight on the iris | `head` | Follows the gaze a little less than the iris, shimmers and grows in some expressions. |
+| `eyelash_open` | Upper lash line of the open eye | `head` | Closes with the eye white. |
+| `eyelash_happy` | Closed, upward-curved eye (`^ ^`) | `head` | Shown in happy-eye expressions and at the bottom of a blink. |
+| `eyebrow_left`, `eyebrow_right` | An eyebrow | `head` | Raises and tilts with the expression and the performer's brows. |
+| `mouth_neutral` | Closed mouth | `head` | The closed line; widens, purses, lifts or drops its corners and shifts with the [mouth](#the-mouth). |
+| `mouth_open` | Open mouth | `head` | Opens from a slit, widens or rounds, lifts its corners and shifts. |
+| `mouth_cat` | Closed cat mouth (`:3`) | `head` | Shown in the Cozy, Curious and Shy expressions and by a tracked smile; widens and shifts. |
+| `side_lock_left`, `side_lock_right` | Lock of hair hanging beside the face | `head`, `lock.*` | Rides the head under the fringe; below it swings. |
+| `front_bangs` | Fringe over the forehead | `head` | In front of the face, leads it when turning; sways on a spring. |
+| `hair_bow` | Ornament on the head | `head`, `bow` | Swings on its bone. |
 
 `npm run import -- --list-roles` prints the roles of a template.
 
 ### Pairs and shared boxes
 
-Pivots and deformer masks are fractions of a layer's box, so parts that must
-move as one need the **same bbox**:
+Deformer masks are fractions of a layer's box, so parts that must move as one
+need the **same bbox**:
 
 - **Eyes.** The iris and highlight of an eye are drawn through the eye white:
   give `iris_left` and `catchlight_left` `"clipMask": "eye_sclera_left"`, and
@@ -211,51 +330,64 @@ move as one need the **same bbox**:
 - **Extras.** A part that should move with another, such as a bracelet on the
   left arm, gets the same role (`arm_left`) and the same box as that part.
 
-### Mouths and expressions
+## The mouth
 
-The template's expressions (Neutral, Sparkle, Cozy, Curious, Shy, Wave) set
-params that fade layers in and out. Every layer an expression relies on should
-exist:
+The template's `mouth` section makes the mouth follow the performer's: its
+shape, not only how open it is. Every frame the rig computes four signals:
 
-- `mouth_neutral`, `mouth_open` and `mouth_cat` are shown by the `mouthNeutral`,
-  `mouthOpen` and `mouthCat` params; an expression sets which mouth shows.
-- Talking and a tracked face drive the mouth through the template's `mouth`
-  section: `openParam` is `mouthOpen`, `closedParams` are `mouthNeutral` and
-  `mouthCat`, and `smileParam` is `mouthCat`. While the character talks (the
-  Talk button or **T**, or `?talk=1`; the button shows only when the template
-  has a `mouth` section), `mouth_open` fades in and out
-  once per syllable over the expression's mouth, with the `talk.open` signal,
-  and stretches down as it opens. The closed mouths share the rest, in the
-  expression's proportions; when the expression's mouth is open,
-  `mouth_neutral` takes it. So a closed mouth shows between syllables whatever
-  the expression. A tracked face opens the mouth the same way, and its smile
-  shows `mouth_cat` as that share of the closed mouth (or the expression's own
-  cat smile, when larger). Give a talking character `mouth_open` and `mouth_neutral`,
-  and `mouth_cat` for the expressions that use it. Mouth layers need neither a
-  shared box nor a clip mask.
-- `eyelash_happy_left` and `_right` replace the open eyes (eye white, iris,
-  highlight) in the Cozy expression.
-- A role whose opacity at rest is below 1 shows the layer partly transparent at
-  rest: `blush` at 55%. To have the blush look as drawn at rest, store its
-  alpha divided by 0.55 (the importer does this for PSD and PNG input).
+| Signal | Range | Meaning |
+| --- | --- | --- |
+| `mouth.open` | 0..1 | How open. |
+| `mouth.wide` | -1..1 | Rounded and narrow (O, U) .. stretched wide (E, I). |
+| `mouth.smile` | -1..1 | Corners down (frown) .. corners up (smile). |
+| `mouth.shiftX` | -1..1 | The whole mouth shifted toward screen left .. right. |
+
+They start from the expression's params (`openParam`, and `wideParam`,
+`formParam` when the template names them), then talking goes over them by how
+far it has eased in (`talk.open`, and `talk.wide` from the vowel of each
+syllable: A, I, U, E, O), then a tracked face over both by its weight
+(`face.mouthOpen`, `face.mouthWide`, `face.mouthForm`, `face.mouthShiftX`).
+`mouth.openFade` rises from 0 to 1 over the first `fade` (default 0.12) of
+opening, and the `closedParams` (`mouthNeutral`, `mouthCat`) are rescaled to
+share `1 - mouth.openFade` in the expression's proportions (the first one takes
+it when they are all near 0, so a closed mouth shows between syllables of an
+open-mouth expression). `smileParam` (`mouthCat`) takes the tracked face's
+smile as its share when that is larger than its own.
+
+The `anime_humanoid` mouth layers read these signals through deformers:
+
+- `mouth_open`: shown by `mouth.openFade`; below its top lip line (18% down its
+  box) its height grows from a tenth at `mouth.open` 0 to the drawing at 1, so
+  it opens from a thin slit and the change from the closed line happens while
+  it is still thin.
+- All three: `mouth.wide` widens them up to 20% or narrows them 25% about their
+  centre; `mouth.shiftX` moves them 5 px; `mouth_neutral` and `mouth_open` lift
+  their corners by `mouth.smile` (3 px at the ends, falling off as the square of
+  the distance from the centre).
+
+Give a talking character `mouth_open` and `mouth_neutral`, and `mouth_cat` for
+the expressions that use it. Mouth layers need neither a shared box nor a clip
+mask. While the character talks (the Talk button or **T**, or `?talk=1`; the
+button shows only when the template has a `mouth` section), the mouth cycles
+through vowel shapes. Without a `mouth` section neither talking nor a face moves
+the mouth.
 
 ## Rig overrides
 
 A character can change its template without editing it:
 
 - `rig` on the manifest has the sections `params`, `expressions`,
-  `oscillators`, `springs` and `roles`. Each section is merged over the
-  template's by key; an entry given here replaces the template's entry
-  **whole**. A role under `rig.roles` replaces the template's role of that
-  name, it is not merged with it, and it may define a new role.
+  `oscillators`, `springs`, `roles`, `bones` and `physics`. Each section is
+  merged over the template's by key; an entry given here replaces the
+  template's entry **whole** (a role, a bone's channels, a physics preset).
 - `rig` on a layer overrides that layer's role, field by field: each field
-  given (`deformers`, `opacity`, `pivot`, ...) replaces the role's field whole.
-  Giving `deformers` replaces the role's entire deformer list.
+  given (`deformers`, `opacity`, `skin`, ...) replaces the role's field whole.
 
 ```json
 "rig": {
-  "params": { "blush": 0.3 },
-  "roles": { "tail": { "attach": "body", "pivot": [0.1, 0.5], "deformers": [
+  "physics": { "hair": { "stiffness": 60, "gravity": 50, "drag": 0.2, "wind": 10, "maxAngle": 0.4 } },
+  "bones": { "tail.0": { "rotate": { "walk.stride": 0.2 } } },
+  "roles": { "tail": { "skin": ["hips", "tail.0", "tail.1"], "deformers": [
     { "type": "wave", "axis": "y", "speed": 3, "ku": 4, "amp": 0.01, "mask": "u" }
   ] } }
 }
@@ -263,51 +395,37 @@ A character can change its template without editing it:
 
 ## Rig templates
 
-A rig template (`public/rig_templates/<name>.json`, type `RigTemplate`, schema
-[`public/schemas/rig-template.schema.json`](../public/schemas/rig-template.schema.json))
+A rig template (`public/rig_templates/<name>.json`, type `RigTemplate`)
 defines:
 
 - `params` and `expressions`: named values such as `eyeOpen` or `blush` with
   their resting values, and the expressions that set them. The expression
   buttons are built from `expressions`.
-- `oscillators`, `springs`, `twitches`: the moving signals.
-- `head`, `eyes`, `root`: how pointer and walk input become head pose and gaze.
-  The head turns each point on a rounded head (the middle of the face travels
-  furthest and the side turning away bunches up) and eases into the ends of
-  its range rather than stopping dead.
-- `body` (optional): the upper body following the head, like Live2D's
-  BodyAngle params. `roll` leans it about the hips (radians), `yaw` turns it
-  (the shoulders shift by `turn` world units at 1). The bend fades in from the
-  bottom of the `torso` layer to its top, by height alone, so every layer it
-  crosses bends the same way and nothing tears; the head rides the top of it.
-  The template drives both from springs on the head's pose, so the body
-  follows a beat after the head at about a third of its range.
-- `mouth` (optional): the mouth that talking and a tracked face drive; without
-  it neither moves the mouth params. `openParam` and `closedParams` name the
-  mouth params; `talk` gives the timing as [min, max] ranges: seconds
-  per `syllable` (one open-close flap), the `gap` between syllables, syllables
-  per `phrase`, the `pause` between phrases, and how far each syllable `open`s
-  the mouth (0..1). Talking and the face set the open param, and the closed
-  params share the rest (the first one when the expression's mouth is open),
-  so the mouth shuts between syllables whatever the expression. Talking goes
-  over the expression, and a tracked face over both (fully once the face is in
-  view; it fades in and out). `smileParam` (optional, one of `closedParams`
-  and not the only one) is the smiling closed mouth: the face's smile, or the
-  expression's own value of it when larger, is the share of the closed mouth
-  it takes, and the other closed params share the remainder in the
-  expression's proportions. Without it a smile leaves the closed mouth in the
-  expression's proportions.
-- `roles`: what each role does (see [Roles](#roles)). Deformers are `field`
-  (displace by a mask), `wave` (travelling ripple) and `hinge` (rotate about
-  the pivot, with an optional second joint for elbows and knees).
+- `oscillators`, `springs`, `twitches`: the moving signals. Springs are 1D
+  follow-through (the body leaning after the head, the fringe's sway).
+- `head`: `yaw` and `pitch` (-1..1; a tracked face adds its own) turn the
+  `head` bone's layers on the head ellipse; the head's roll is
+  `bones.head.rotate`, eased into ±`rollLimit` radians. All three ease into the
+  ends of their range rather than stopping dead.
+- `eyes`: open and happy params, gaze and blink timing.
+- `bones`: by bone name, how each moves on top of its rest pose: `rotate`
+  (radians about its joint), `x`, `y` (world units in its parent's frame),
+  `scaleX`, `scaleY` (added to 1). Bones the character lacks are ignored.
+- `physics`: the presets bones name (see [Physics](#physics)).
+- `mouth` (optional): see [The mouth](#the-mouth). `talk` gives the talking
+  timing as [min, max] ranges: seconds per `syllable` (one open-close flap),
+  the `gap` between syllables, syllables per `phrase`, the `pause` between
+  phrases, and how far each syllable `open`s the mouth (0..1).
+- `roles`: see [Roles](#roles).
 
 Every number that drives motion is a weighted sum of named signals, for example
 `{ "wind.force": 0.1, "walk.vel": -0.14, "const": 0.5 }`. The signals are
 `pointer.x/y`, `wind.force/gust/turbulence`,
 `walk.vel/bob/sway/stride/activity`, `head.yaw/pitch/roll/yawVel/pitchVel/rollVel`,
-`body.roll`,
-`eye.open/blink/openLid/happyLid`, `talk.open` (how open the talking mouth is,
-0 when not talking), `talk.active` (eases from 0 to 1 as talking starts),
+`eye.open/blink/openLid/happyLid` (both eyes; `eye.openL`, `eye.openR`, ... per
+eye, as the viewer sees them), `talk.open`, `talk.wide`, `talk.active` (eases
+from 0 to 1 as talking starts), `mouth.open/wide/smile/shiftX/openFade`, the
+tracked face's `face.*` (`face.yaw`, `face.mouthWide`, `face.eyeOpenL`, ...),
 `osc.<name>`, `spring.<name>`, `twitch.<name>`, and every param. Prefix a
 signal with `abs:`, `pos:` or `neg:` for its absolute value, positive part or
 negative part. An unknown signal counts as 0.
@@ -320,9 +438,9 @@ The importer rejects a package, listing every problem at once, when:
   or it is not valid JSON or not a JSON object;
 - the manifest does not validate against
   [`public/schemas/character.schema.json`](../public/schemas/character.schema.json):
-  a wrong `version`, a missing or mistyped field, an empty `layers`, a size not
-  above 0, or a key the schema does not define (all such problems are listed
-  together);
+  a wrong `version`, a missing or mistyped field, an empty `layers` or
+  `skeleton`, a size not above 0, or a key the schema does not define (all such
+  problems are listed together);
 - two layers share an `id`;
 - a `file` is absolute, contains `..`, uses `\`, is missing from the package,
   or is not a readable PNG;
@@ -332,23 +450,32 @@ The importer rejects a package, listing every problem at once, when:
 - a zip entry is absolute or contains `..` (a "zip slip" entry), even one the
   manifest does not reference.
 
+The runtime refuses a skeleton with no root or two roots, a parent listed after
+its child, two bones of one name, a physics bone without a `tip`, or a
+`physics` preset the template lacks, and explicit weights for a vertex the
+layer does not have.
+
 It installs but warns when:
 
 - a layer's role is in neither the template nor the manifest's `rig.roles`
-  (the layer is drawn static);
+  (the layer binds to the root);
 - a texture's aspect ratio differs from its box's by more than 5% and by more
   than one pixel of the box (the texture is stretched to the box).
 
-Shape problems are reported first; content problems (files, ids, references)
-are reported once the shape is right. Validate converter output against the
-schema in the converter's own tests to catch shape problems early.
-
 ## Versioning
 
-`version` is 2. It changes only for a breaking change: a field removed or
+`version` is 3. It changes only for a breaking change: a field removed or
 renamed, a field's meaning changed, or a new required field. New optional
-fields and new roles do not change it. The runtime and the importer refuse a
+fields, roles and bones do not change it. The runtime and the importer refuse a
 version other than the one they read.
+
+From version 2: the required `skeleton` replaces the manifest's head pivot (the
+head bone's joint is the pivot now) and the layers' pivots; roles bind to bones
+with `skin` instead of being head or body layers, and their per-role offsets,
+rotations and joint-bending deformers are now bone channels in the template's
+`bones`.
+`node scripts/autorig.ts <character.json> --write` migrates a version 2
+character of the `anime_humanoid` roles.
 
 ## Writing a converter
 
@@ -364,11 +491,12 @@ layered drawing the model was built from, imports directly:
    side suffix for paired face parts (`iris_left`). A finer split works with
    a role plus a suffix: `front_bangs_2` moves as `front_bangs` and shares its
    box. Hidden layers with a role (alternate mouths) are kept.
-3. `npm run import -- model.psd --id mia`.
+3. `npm run import -- model.psd --id mia`, then
+   `node scripts/autorig.ts public/characters/mia/character.json --write --preview mia_bones.png`
+   and check the bones.
 
-The PSD importer computes the boxes, `z`, clip masks, shared boxes and head
-pivot; Cubism's own deformers and parameters are not carried over, the motion
-comes from the template.
+Cubism's own deformers and parameters are not carried over; the motion comes
+from the template and the skeleton.
 
 ### From any other tool
 
@@ -384,38 +512,55 @@ Emit a package:
    puts it in front of the parts it covers.
 4. Pair the eye parts: same `bbox` as the eye white, and `clipMask` on the iris
    and highlight (see [Pairs and shared boxes](#pairs-and-shared-boxes)).
-5. Set `headPivot` near the chin. The PSD importer uses the middle of the
-   `head_base` box, 77% of the way down.
+5. Write the skeleton: the bones the template's roles bind to, joints on the
+   art (a Spine or DragonBones skeleton maps directly: convert each bone's
+   world position at setup pose to master pixels), or run `scripts/autorig.ts`.
 6. Write `character.json`, zip the folder, and install it with
    `npm run import -- mia.zip`.
 
-### Minimal example
+### Worked example
 
-A torso, a head and one eye, with the iris clipped by the eye white:
+A torso, a head with one eye, and a lock of hair that swings. The skeleton has
+a root at her feet, a chest, a head pivoting under the chin and a two-bone lock
+hanging off the head at the depth of the lock's layer:
 
 ```json
 {
  "$schema": "../../schemas/character.schema.json",
- "version": 2,
+ "version": 3,
  "name": "Mia",
  "template": "anime_humanoid",
  "masterWidth": 400,
  "masterHeight": 600,
  "worldHeight": 1.72,
- "headPivot": [200, 217],
+ "skeleton": [
+  { "name": "root", "at": [200, 595] },
+  { "name": "chest", "parent": "root", "at": [200, 420], "tip": [200, 262] },
+  { "name": "head", "parent": "chest", "at": [200, 262], "tip": [200, 45] },
+  { "name": "lock.L.0", "parent": "head", "at": [262, 150], "tip": [266, 210], "depth": 0.14, "physics": "lock" },
+  { "name": "lock.L.1", "parent": "lock.L.0", "at": [266, 210], "tip": [262, 268], "physics": "lock" }
+ ],
  "layers": [
   { "id": "torso", "role": "torso", "file": "layers/torso.png", "bbox": [120, 230, 280, 592], "z": 0 },
   { "id": "head_base", "role": "head_base", "file": "layers/head_base.png", "bbox": [110, 40, 290, 270], "z": 0.1 },
   { "id": "eye_sclera_left", "role": "eye_sclera", "file": "layers/eye_sclera_left.png",
     "bbox": [210, 130, 260, 180], "z": 0.12 },
   { "id": "iris_left", "role": "iris", "file": "layers/iris_left.png",
-    "bbox": [210, 130, 260, 180], "z": 0.13, "clipMask": "eye_sclera_left" }
+    "bbox": [210, 130, 260, 180], "z": 0.13, "clipMask": "eye_sclera_left" },
+  { "id": "side_lock_left", "role": "side_lock_left", "file": "layers/side_lock_left.png",
+    "bbox": [245, 120, 285, 275], "z": 0.2 }
  ]
 }
 ```
 
-With `layers/torso.png` (for example 320 x 724 pixels, twice its 160 x 362
-box), `layers/head_base.png` (360 x 460), `layers/eye_sclera_left.png` and
-`layers/iris_left.png` (100 x 100 each) beside it, this is a complete package.
-The head turns and rolls about the chin, the eye blinks, and the iris follows
-the pointer; the torso breathes.
+With the five PNGs beside it this is a complete package. `torso` binds to
+`spine` and `chest`; Mia has no `spine`, so it binds to `chest` alone and
+breathes, leans and turns with it. The head turns and rolls about `[200, 262]`,
+the eye blinks and the iris follows the pointer. `side_lock_left` binds to
+`head` and the lock bones: its top rides the head, and below `[262, 150]` it
+swings on the `lock` preset, hanging when she tilts her head and streaming in
+the wind. To make Mia's hair heavier than the template's, add to the manifest:
+
+```json
+"rig": { "physics": { "lock": { "stiffness": 90, "gravity": 60, "drag": 0.25, "wind": 25, "maxAngle": 0.35 } } }
+```

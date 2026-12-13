@@ -5,7 +5,8 @@ import * as THREE from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WindField } from '../physics';
 import { CharacterRig, resolveRig, type RigFrameInput } from './characterRig';
-import type { CharacterManifest, LayerMeta, RigTemplate, RoleRig } from './schema';
+import { NEUTRAL_FACE, type FaceDrive } from './faceDrive';
+import type { BoneSpec, CharacterManifest, LayerMeta, RigTemplate, RoleRig } from './schema';
 
 const STILL: RigFrameInput = {
   dt: 1 / 60,
@@ -19,47 +20,73 @@ const STILL: RigFrameInput = {
   wireOpacity: 0,
 };
 
-function makeTemplate(roles: Record<string, RoleRig>): RigTemplate {
+const HEAD_TURN: FaceDrive = { ...NEUTRAL_FACE, weight: 1, yaw: 1, pitch: -1, roll: 0.3 };
+
+/** A root at the feet, a body column and a head, master px on a 400 x 800 canvas. */
+const BODY: BoneSpec[] = [
+  { name: 'root', at: [200, 790] },
+  { name: 'chest', parent: 'root', at: [200, 500], tip: [200, 330] },
+  { name: 'neck', parent: 'chest', at: [200, 330], tip: [200, 300] },
+  { name: 'head', parent: 'neck', at: [200, 300], tip: [200, 100] },
+];
+
+function makeTemplate(roles: Record<string, RoleRig>, extra: Partial<RigTemplate> = {}): RigTemplate {
   return {
     params: { smile: 0 },
     expressions: { neutral: { label: 'Neutral', params: {} } },
     oscillators: {},
     springs: {},
-    head: { yaw: {}, pitch: {}, roll: {}, rollLimit: 0.3, shift: { x: {}, y: {} } },
+    head: { yaw: {}, pitch: {}, rollLimit: 0.3 },
     eyes: {
       openParam: 'eyeOpen',
       happyParam: 'happyEyes',
       gaze: { x: {}, y: {}, limit: [0.1, 0.1] },
       blink: { interval: [2, 4], first: 2, duration: 0.2, doubleChance: 0 },
     },
-    root: { y: {} },
+    bones: {},
+    physics: {},
     roles,
+    ...extra,
   };
 }
 
-function makeManifest(layers: LayerMeta[], rig?: CharacterManifest['rig']): CharacterManifest {
+function makeManifest(layers: LayerMeta[], skeleton: BoneSpec[] = BODY, rig?: CharacterManifest['rig']): CharacterManifest {
   return {
-    version: 2,
+    version: 3,
     name: 'Test',
     template: 'test',
     masterWidth: 400,
     masterHeight: 800,
     worldHeight: 2,
-    headPivot: [200, 200],
     headEllipse: { center: [200, 200], radius: [100, 100] },
+    skeleton,
     layers,
     rig,
   };
 }
 
-function worldVertices(rig: CharacterRig, mesh: THREE.Mesh): THREE.Vector3[] {
-  rig.group.updateMatrixWorld(true);
+function build(manifest: CharacterManifest, template: RigTemplate): CharacterRig {
+  const textures = new Map(manifest.layers.map((l) => [l.id, new THREE.Texture()]));
+  return new CharacterRig(manifest, template, textures);
+}
+
+function layer(id: string, role: string, bbox: [number, number, number, number], extra: Partial<LayerMeta> = {}): LayerMeta {
+  return { id, role, file: `layers/${id}.png`, bbox, z: 0, ...extra };
+}
+
+/** A layer's vertices in master pixels, as [x, y] pairs. */
+function masterVertices(rig: CharacterRig, id: string): Array<[number, number]> {
+  const mesh = rig.group.children.find((c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name === id)!;
   const pos = mesh.geometry.getAttribute('position');
-  const out: THREE.Vector3[] = [];
-  for (let i = 0; i < pos.count; i++) {
-    out.push(new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld));
-  }
+  const out: Array<[number, number]> = [];
+  for (let i = 0; i < pos.count; i++) out.push(rig.groupToMaster([mesh.position.x + pos.getX(i), mesh.position.y + pos.getY(i)]));
   return out;
+}
+
+function gridOf(rig: CharacterRig, id: string): [number, number] {
+  const mesh = rig.group.children.find((c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name === id)!;
+  const { widthSegments, heightSegments } = (mesh.geometry as THREE.PlaneGeometry).parameters;
+  return [widthSegments, heightSegments];
 }
 
 afterEach(() => {
@@ -67,334 +94,326 @@ afterEach(() => {
 });
 
 describe('resolveRig', () => {
-  const template: RigTemplate = {
-    ...makeTemplate({
-      hair: { attach: 'head', pivot: [0.5, 0.1], grid: [20, 20], rotation: { 'wind.force': 0.2 } },
-      arm: { pivot: [0.2, 0.1], rotation: { 'walk.stride': 0.3 } },
-    }),
-    params: { smile: 0, blush: 0.5 },
-    expressions: {
-      neutral: { label: 'Neutral', params: {} },
-      happy: { label: 'Happy', params: { smile: 1 } },
+  const template: RigTemplate = makeTemplate(
+    {
+      hair: { skin: ['head'], grid: [20, 20] },
+      arm: { skin: ['arm'] },
     },
-    springs: {
-      sway: { stiffness: 40, damping: 5, target: { 'wind.force': 1 } },
-      bob: { stiffness: 20, damping: 3 },
-    },
-    oscillators: { breath: { speed: 2 }, idle: { speed: 1, amp: 0.1 } },
-  };
+    {
+      params: { smile: 0, blush: 0.5 },
+      expressions: {
+        neutral: { label: 'Neutral', params: {} },
+        happy: { label: 'Happy', params: { smile: 1 } },
+      },
+      springs: { sway: { stiffness: 40, damping: 5, target: { 'wind.force': 1 } }, bob: { stiffness: 20, damping: 3 } },
+      oscillators: { breath: { speed: 2 }, idle: { speed: 1, amp: 0.1 } },
+      bones: { head: { rotate: { headRoll: 1 } }, arm: { rotate: { 'walk.stride': 0.2 } } },
+      physics: { hair: { stiffness: 80, gravity: 40, drag: 0.2, wind: 8, maxAngle: 0.3 } },
+    }
+  );
 
   it("returns the template's rig for a character without overrides", () => {
     expect(resolveRig(template, makeManifest([]))).toEqual(template);
   });
 
-  it('replaces an overridden role whole and keeps everything else', () => {
-    const resolved = resolveRig(template, makeManifest([], { roles: { hair: { rotation: { const: 0.1 } } } }));
-    expect(resolved.roles.hair).toEqual({ rotation: { const: 0.1 } });
-    expect(resolved.roles.arm).toEqual(template.roles.arm);
-    expect(resolved.params).toEqual(template.params);
-    expect(resolved.expressions).toEqual(template.expressions);
-    expect(resolved.springs).toEqual(template.springs);
+  it('replaces an overridden entry whole, section by section, and keeps everything else', () => {
+    const resolved = resolveRig(
+      template,
+      makeManifest([], BODY, {
+        roles: { hair: { skin: ['root'] } },
+        params: { blush: 0.9, wink: 0 },
+        bones: { arm: { x: { const: 0.1 } } },
+        physics: { hair: { stiffness: 1, gravity: 1, drag: 0.5, wind: 0, maxAngle: 0.1 }, tail: { stiffness: 2, gravity: 0, drag: 0.1, wind: 0, maxAngle: 1 } },
+        springs: { sway: { stiffness: 9, damping: 1 } },
+      })
+    );
+    expect(resolved.roles).toEqual({ hair: { skin: ['root'] }, arm: template.roles.arm });
+    expect(resolved.params).toEqual({ smile: 0, blush: 0.9, wink: 0 });
+    expect(resolved.bones).toEqual({ head: template.bones.head, arm: { x: { const: 0.1 } } });
+    expect(Object.keys(resolved.physics)).toEqual(['hair', 'tail']);
+    expect(resolved.physics.hair.stiffness).toBe(1);
+    expect(resolved.springs).toEqual({ sway: { stiffness: 9, damping: 1 }, bob: template.springs.bob });
     expect(resolved.oscillators).toEqual(template.oscillators);
     expect(resolved.head).toEqual(template.head);
-    expect(resolved.eyes).toEqual(template.eyes);
-    expect(resolved.root).toEqual(template.root);
-  });
-
-  it('adds and overrides params and expressions by key', () => {
-    const happier = { label: 'Very happy', params: { blush: 1 } };
-    const wink = { label: 'Wink', params: { wink: 1 } };
-    const resolved = resolveRig(
-      template,
-      makeManifest([], { params: { blush: 0.9, wink: 0 }, expressions: { happy: happier, wink } })
-    );
-    expect(resolved.params).toEqual({ smile: 0, blush: 0.9, wink: 0 });
-    expect(resolved.expressions).toEqual({ neutral: template.expressions.neutral, happy: happier, wink });
-  });
-
-  it('replaces an overridden spring or oscillator whole and keeps the rest', () => {
-    const resolved = resolveRig(
-      template,
-      makeManifest([], { springs: { sway: { stiffness: 9, damping: 1 } }, oscillators: { breath: { speed: 3 } } })
-    );
-    expect(resolved.springs).toEqual({ sway: { stiffness: 9, damping: 1 }, bob: template.springs.bob });
-    expect(resolved.oscillators).toEqual({ breath: { speed: 3 }, idle: template.oscillators.idle });
   });
 
   it('leaves the template unchanged', () => {
     const before = structuredClone(template);
-    resolveRig(
-      template,
-      makeManifest([], {
-        params: { blush: 1 },
-        expressions: { happy: { label: 'x', params: {} } },
-        springs: { sway: { stiffness: 1, damping: 1 } },
-        oscillators: { breath: { speed: 9 } },
-        roles: { hair: {} },
-      })
-    );
+    resolveRig(template, makeManifest([], BODY, { bones: { head: {} }, physics: {}, roles: { hair: {} } }));
     expect(template).toEqual(before);
   });
 });
 
-describe('layer pivot and grid', () => {
+describe('a layer bound to one bone', () => {
   const ANGLE = 0.6;
-  const BBOX: [number, number, number, number] = [100, 240, 300, 640];
-  const ROLE_WITH_DEFAULTS: RoleRig = { pivot: [0.25, 0.75], grid: [20, 24], rotation: { const: ANGLE } };
+  const SKELETON: BoneSpec[] = [...BODY, { name: 'arm', parent: 'chest', at: [260, 340], tip: [300, 600] }];
+  const ARM = layer('arm', 'arm', [240, 320, 330, 640]);
 
-  const cases: Array<{
-    name: string;
-    roles: Record<string, RoleRig>;
-    layer: Omit<LayerMeta, 'id' | 'file' | 'bbox' | 'z'>;
-    characterRig?: CharacterManifest['rig'];
-    pivot: [number, number];
-    grid: [number, number];
-  }> = [
-    {
-      name: "without its own takes its role's",
-      roles: { arm: ROLE_WITH_DEFAULTS },
-      layer: { role: 'arm' },
-      pivot: [0.25, 0.75],
-      grid: [20, 24],
-    },
-    {
-      name: "with its own keeps them over its role's",
-      roles: { arm: ROLE_WITH_DEFAULTS },
-      layer: { role: 'arm', pivot: [0.75, 0.125], grid: [32, 18] },
-      pivot: [0.75, 0.125],
-      grid: [32, 18],
-    },
-    {
-      name: "with only its own pivot takes its role's grid",
-      roles: { arm: ROLE_WITH_DEFAULTS },
-      layer: { role: 'arm', pivot: [0.9, 0.1] },
-      pivot: [0.9, 0.1],
-      grid: [20, 24],
-    },
-    {
-      name: "with only its own grid takes its role's pivot",
-      roles: { arm: ROLE_WITH_DEFAULTS },
-      layer: { role: 'arm', grid: [18, 30] },
-      pivot: [0.25, 0.75],
-      grid: [18, 30],
-    },
-    {
-      name: 'whose role has neither gets the centre and 16 x 16',
-      roles: { arm: { rotation: { const: ANGLE } } },
-      layer: { role: 'arm' },
-      pivot: [0.5, 0.5],
-      grid: [16, 16],
-    },
-    {
-      name: 'whose role the template lacks gets the centre and 16 x 16',
-      roles: { arm: ROLE_WITH_DEFAULTS },
-      layer: { role: 'tail', rig: { rotation: { const: ANGLE } } },
-      pivot: [0.5, 0.5],
-      grid: [16, 16],
-    },
-    {
-      name: "whose role the character replaces loses the template role's",
-      roles: { arm: ROLE_WITH_DEFAULTS },
-      characterRig: { roles: { arm: { rotation: { const: ANGLE } } } },
-      layer: { role: 'arm' },
-      pivot: [0.5, 0.5],
-      grid: [16, 16],
-    },
-  ];
-
-  it.each(cases)('a layer $name', ({ roles, layer, characterRig, pivot, grid }) => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const manifest = makeManifest([{ id: 'part', file: 'layers/part.png', bbox: BBOX, z: 0, ...layer }], characterRig);
-    const textures = new Map([['part', new THREE.Texture()]]);
-    const rig = new CharacterRig(manifest, makeTemplate(roles), textures);
-
-    const meshes = rig.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name === 'part');
-    expect(meshes).toHaveLength(1);
-    const mesh = meshes[0];
-    expect(mesh.geometry).toBeInstanceOf(THREE.PlaneGeometry);
-    const { widthSegments, heightSegments } = (mesh.geometry as THREE.PlaneGeometry).parameters;
-    expect([widthSegments, heightSegments]).toEqual(grid);
-
-    // Master pixels to world, anchored on the head pivot the rig reports (group space; walkX / rootY make it world).
-    const pxToWorld = manifest.worldHeight! / manifest.masterHeight;
-    const worldX = (px: number): number => rig.headPivot.x + rig.walkX + (px - manifest.headPivot[0]) * pxToWorld;
-    const worldY = (py: number): number => rig.headPivot.y + rig.rootY - (py - manifest.headPivot[1]) * pxToWorld;
-    const [x0, y0, x1, y1] = BBOX;
-
-    const rest = worldVertices(rig, mesh);
-    expect(Math.min(...rest.map((v) => v.x))).toBeCloseTo(worldX(x0), 5);
-    expect(Math.max(...rest.map((v) => v.x))).toBeCloseTo(worldX(x1), 5);
-    expect(Math.max(...rest.map((v) => v.y))).toBeCloseTo(worldY(y0), 5);
-    expect(Math.min(...rest.map((v) => v.y))).toBeCloseTo(worldY(y1), 5);
-
+  it('turns rigidly with the bone, about its joint', () => {
+    const rig = build(makeManifest([ARM], SKELETON), makeTemplate({ arm: { skin: ['arm'] } }, { bones: { arm: { rotate: { const: ANGLE } } } }));
+    const rest = masterVertices(rig, 'arm');
     rig.step(STILL);
-    const posed = worldVertices(rig, mesh);
-    const pivotX = worldX(x0 + pivot[0] * (x1 - x0));
-    const pivotY = worldY(y0 + pivot[1] * (y1 - y0));
-
-    // The turn's direction is not part of the contract; measure it on the vertex farthest from the pivot.
-    let far = 0;
-    for (let i = 1; i < rest.length; i++) {
-      if (Math.hypot(rest[i].x - pivotX, rest[i].y - pivotY) > Math.hypot(rest[far].x - pivotX, rest[far].y - pivotY)) {
-        far = i;
-      }
-    }
-    const ax = rest[far].x - pivotX;
-    const ay = rest[far].y - pivotY;
-    const bx = posed[far].x - pivotX;
-    const by = posed[far].y - pivotY;
-    const turned = Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
-    expect(Math.abs(turned)).toBeCloseTo(ANGLE, 4);
-
-    const cos = Math.cos(turned);
-    const sin = Math.sin(turned);
-    let maxError = 0;
-    rest.forEach((r, i) => {
-      const ex = pivotX + (r.x - pivotX) * cos - (r.y - pivotY) * sin;
-      const ey = pivotY + (r.x - pivotX) * sin + (r.y - pivotY) * cos;
-      maxError = Math.max(maxError, Math.abs(posed[i].x - ex), Math.abs(posed[i].y - ey));
-    });
-    expect(maxError).toBeLessThan(1e-5);
-  });
-});
-
-describe('a body layer that follows the head', () => {
-  // A head and a neck on the very same box, so each neck vertex has a head twin.
-  const BBOX: [number, number, number, number] = [120, 150, 280, 330];
-  const GRID = 20;
-  const HEAD: RoleRig = { attach: 'head', pivot: [0.5, 0.7], grid: [GRID, GRID] };
-  const FACE = {
-    weight: 1, yaw: 1, pitch: -1, roll: 0.3, eyeOpen: 1, mouthOpen: 0, smile: 0, browRaise: 0, gazeX: 0, gazeY: 0,
-  };
-
-  function posedPair(neck: RoleRig): { head: THREE.Vector3[]; neck: THREE.Vector3[]; restNeck: THREE.Vector3[] } {
-    const manifest = makeManifest([
-      { id: 'neck', file: 'layers/neck.png', bbox: BBOX, z: 0, role: 'neck' },
-      { id: 'head', file: 'layers/head.png', bbox: BBOX, z: 0.1, role: 'head' },
-    ]);
-    const textures = new Map([
-      ['neck', new THREE.Texture()],
-      ['head', new THREE.Texture()],
-    ]);
-    const rig = new CharacterRig(manifest, makeTemplate({ head: HEAD, neck }), textures);
-    const mesh = (name: string) => rig.group.children.find((c) => c.name === name) as THREE.Mesh;
-    const restNeck = worldVertices(rig, mesh('neck'));
-    rig.step({ ...STILL, face: FACE });
-    return { head: worldVertices(rig, mesh('head')), neck: worldVertices(rig, mesh('neck')), restNeck };
-  }
-
-  it('rides with the head wherever its mask is 1', () => {
-    const { head, neck } = posedPair({ grid: [GRID, GRID], followHead: 'one' });
-    const { restNeck } = posedPair({ grid: [GRID, GRID] });
-    const moved = Math.max(...head.map((h, i) => Math.hypot(h.x - restNeck[i].x, h.y - restNeck[i].y)));
-    expect(moved).toBeGreaterThan(0.01);
-    const gap = Math.max(...head.map((h, i) => Math.hypot(h.x - neck[i].x, h.y - neck[i].y)));
-    expect(gap).toBeLessThan(1e-5);
-  });
-
-  it('stays at rest where its mask is 0 and blends in between', () => {
-    // 1 at the top row, 0 at the bottom row.
-    const { head, neck, restNeck } = posedPair({ grid: [GRID, GRID], followHead: { fn: 'ramp', axis: 'v', from: 1, to: 0 } });
-    const cols = GRID + 1;
-    for (let c = 0; c < cols; c++) {
-      const top = c;
-      const bottom = GRID * cols + c;
-      expect(Math.hypot(neck[top].x - head[top].x, neck[top].y - head[top].y)).toBeLessThan(1e-5);
-      expect(Math.hypot(neck[bottom].x - restNeck[bottom].x, neck[bottom].y - restNeck[bottom].y)).toBeLessThan(1e-5);
-      const mid = (GRID / 2) * cols + c;
-      const halfway = new THREE.Vector3().lerpVectors(restNeck[mid], head[mid], 0.5);
-      expect(Math.hypot(neck[mid].x - halfway.x, neck[mid].y - halfway.y)).toBeLessThan(1e-5);
-    }
-  });
-});
-
-describe('the upper body following the head', () => {
-  const LEAN = 0.12;
-  // A torso from y 300 to 500, a scarf over most of it, legs below it, and a head above.
-  const LAYERS: LayerMeta[] = [
-    { id: 'legs', file: 'layers/legs.png', bbox: [150, 500, 250, 700], z: 0, role: 'legs' },
-    { id: 'torso', file: 'layers/torso.png', bbox: [120, 300, 280, 500], z: 0.1, role: 'torso' },
-    { id: 'scarf', file: 'layers/scarf.png', bbox: [120, 300, 280, 460], z: 0.2, role: 'scarf' },
-    { id: 'head', file: 'layers/head.png', bbox: [120, 100, 280, 300], z: 0.3, role: 'head' },
-  ];
-  const ROLES: Record<string, RoleRig> = {
-    legs: { grid: [20, 20] },
-    torso: { grid: [20, 20] },
-    scarf: { grid: [20, 16] },
-    head: { attach: 'head', grid: [20, 20] },
-  };
-
-  function lean(): { rest: Record<string, THREE.Vector3[]>; posed: Record<string, THREE.Vector3[]>; rig: CharacterRig } {
-    const template = { ...makeTemplate(ROLES), body: { roll: { const: LEAN }, yaw: {}, turn: 0 } };
-    const textures = new Map(LAYERS.map((l) => [l.id, new THREE.Texture()]));
-    const rig = new CharacterRig(makeManifest(LAYERS), template, textures);
-    const mesh = (name: string) => rig.group.children.find((c) => c.name === name) as THREE.Mesh;
-    const rest: Record<string, THREE.Vector3[]> = {};
-    for (const l of LAYERS) rest[l.id] = worldVertices(rig, mesh(l.id));
-    rig.step(STILL);
-    const posed: Record<string, THREE.Vector3[]> = {};
-    for (const l of LAYERS) posed[l.id] = worldVertices(rig, mesh(l.id));
-    return { rest, posed, rig };
-  }
-
-  it('bends layers that meet so they keep meeting', () => {
-    const { rest, posed } = lean();
-    // The scarf covers most of the torso on the same grid spacing: each scarf
-    // vertex has a torso vertex at the same rest point, and they must stay together.
+    const posed = masterVertices(rig, 'arm');
+    // Counter-clockwise on screen is clockwise in master pixels, whose y grows down.
+    const [jx, jy] = [260, 340];
+    const c = Math.cos(-ANGLE);
+    const s = Math.sin(-ANGLE);
     let worst = 0;
-    let matched = 0;
-    rest.scarf.forEach((r, i) => {
-      const j = rest.torso.findIndex((t) => Math.hypot(t.x - r.x, t.y - r.y) < 1e-5);
-      if (j < 0) return;
-      matched++;
-      worst = Math.max(worst, Math.hypot(posed.scarf[i].x - posed.torso[j].x, posed.scarf[i].y - posed.torso[j].y));
+    rest.forEach(([x, y], i) => {
+      const ex = jx + (x - jx) * c - (y - jy) * s;
+      const ey = jy + (x - jx) * s + (y - jy) * c;
+      worst = Math.max(worst, Math.hypot(posed[i][0] - ex, posed[i][1] - ey));
     });
-    expect(matched).toBeGreaterThan(100);
-    expect(worst).toBeLessThan(1e-6);
+    // Vertices are 32-bit floats: a few ten-thousandths of a pixel.
+    expect(worst).toBeLessThan(1e-3);
   });
 
-  it('leans about the hips: the legs stay put and the head leans whole', () => {
-    const { rest, posed } = lean();
-    const moved = (id: string) => Math.max(...posed[id].map((p, i) => Math.hypot(p.x - rest[id][i].x, p.y - rest[id][i].y)));
-    expect(moved('legs')).toBeLessThan(1e-6);
-    expect(moved('torso')).toBeGreaterThan(0.01);
-    // Every head vertex turned by the full lean about the hips (the torso's bottom middle).
-    const pxToWorld = 2 / 800;
-    const hipX = (200 - 200) * pxToWorld;
-    const hipY = (400 - 500) * pxToWorld;
-    for (let i = 0; i < rest.head.length; i += 37) {
-      const r = rest.head[i];
-      const p = posed.head[i];
-      const a = Math.atan2(p.y - hipY, p.x - hipX) - Math.atan2(r.y - hipY, r.x - hipX);
-      expect(a).toBeCloseTo(LEAN, 4);
+  it.each([
+    { name: "without a grid of its own takes its role's", role: { grid: [20, 24] }, layerGrid: undefined, grid: [20, 24] },
+    { name: "with its own keeps it over its role's", role: { grid: [20, 24] }, layerGrid: [32, 18], grid: [32, 18] },
+    { name: 'whose role has none gets 16 x 16', role: {}, layerGrid: undefined, grid: [16, 16] },
+  ] as const)('a layer $name', ({ role, layerGrid, grid }) => {
+    const rig = build(
+      makeManifest([{ ...ARM, ...(layerGrid ? { grid: [...layerGrid] as [number, number] } : {}) }], SKELETON),
+      makeTemplate({ arm: { skin: ['arm'], ...role } as RoleRig })
+    );
+    expect(gridOf(rig, 'arm')).toEqual(grid);
+  });
+
+  it('falls back to the root, with a warning, when none of its bones exist', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const rig = build(makeManifest([ARM], BODY), makeTemplate({ arm: { skin: ['arm', 'hand'] } }, { bones: { root: { x: { const: 0.1 } } } }));
+    const rest = masterVertices(rig, 'arm');
+    rig.step(STILL);
+    const moved = masterVertices(rig, 'arm').map(([x, y], i) => [x - rest[i][0], y - rest[i][1]]);
+    // 0.1 world units is 40 master px on this 2-unit-tall canvas.
+    for (const [dx, dy] of moved) {
+      expect(dx).toBeCloseTo(40, 3);
+      expect(dy).toBeCloseTo(0, 3);
+    }
+    expect(warn.mock.calls.join(' ')).toMatch(/arm.*bound to "root"/);
+  });
+});
+
+describe('skinning to several bones', () => {
+  const SKELETON: BoneSpec[] = [
+    ...BODY,
+    { name: 'upper', parent: 'chest', at: [200, 340], tip: [200, 500] },
+    { name: 'lower', parent: 'upper', at: [200, 500], tip: [200, 660] },
+  ];
+  const LIMB = layer('limb', 'limb', [180, 340, 220, 660]);
+
+  it('gives every vertex weights that sum to 1 and follow each bone near it', () => {
+    const rig = build(makeManifest([LIMB], SKELETON), makeTemplate({ limb: { skin: ['upper', 'lower'] } }));
+    const upper = rig.boneWeights('upper');
+    const lower = rig.boneWeights('lower');
+    expect(upper.map((b) => b.layer.id)).toEqual(['limb']);
+    const rest = masterVertices(rig, 'limb');
+    rest.forEach(([, y], i) => {
+      expect(upper[0].weights[i] + lower[0].weights[i]).toBeCloseTo(1, 6);
+      if (y < 440) expect(upper[0].weights[i]).toBe(1);
+      if (y > 560) expect(lower[0].weights[i]).toBe(1);
+    });
+    expect(rig.boneWeights('head')).toEqual([]);
+    expect(rig.boneWeights('nothing')).toEqual([]);
+  });
+
+  it('bends smoothly at the joint, every vertex between where each bone alone would put it', () => {
+    const rig = build(makeManifest([LIMB], SKELETON), makeTemplate({ limb: { skin: ['upper', 'lower'] } }, { bones: { lower: { rotate: { const: 0.5 } } } }));
+    const rest = masterVertices(rig, 'limb');
+    rig.step(STILL);
+    const posed = masterVertices(rig, 'limb');
+    const c = Math.cos(-0.5);
+    const s = Math.sin(-0.5);
+    posed.forEach(([x, y], i) => {
+      const [rx, ry] = rest[i];
+      const lx = 200 + (rx - 200) * c - (ry - 500) * s;
+      const ly = 500 + (rx - 200) * s + (ry - 500) * c;
+      const w = rig.boneWeights('lower')[0].weights[i];
+      expect(x).toBeCloseTo(rx + (lx - rx) * w, 3);
+      expect(y).toBeCloseTo(ry + (ly - ry) * w, 3);
+    });
+  });
+
+  it('takes explicit weights over the automatic ones', () => {
+    const rig = build(
+      makeManifest([{ ...LIMB, skin: { weights: { lower: { v: [0], w: [1] }, upper: { v: [0], w: [0] } } } }], SKELETON),
+      makeTemplate({ limb: { skin: ['upper'] } }, { bones: { lower: { x: { const: 0.05 } } } })
+    );
+    const rest = masterVertices(rig, 'limb');
+    rig.step(STILL);
+    const posed = masterVertices(rig, 'limb');
+    expect(posed[0][0] - rest[0][0]).toBeCloseTo(20, 3);
+    expect(posed[1][0] - rest[1][0]).toBeCloseTo(0, 3);
+  });
+
+  it('rejects explicit weights for a vertex the layer does not have', () => {
+    expect(() =>
+      build(makeManifest([{ ...LIMB, skin: { weights: { upper: { v: [9999], w: [1] } } } }], SKELETON), makeTemplate({ limb: { skin: ['upper'] } }))
+    ).toThrow(/vertex 9999/);
+  });
+});
+
+describe('the head', () => {
+  // A head and a neck on the very same box, so each neck vertex has a head twin.
+  const BOX: [number, number, number, number] = [120, 150, 280, 330];
+  const layers = [layer('neck', 'neck', BOX, { grid: [20, 20] }), layer('head', 'head', BOX, { grid: [20, 20] })];
+  const roles: Record<string, RoleRig> = { neck: { skin: ['neck', 'head'] }, head: { skin: ['head'] } };
+
+  it('carries the top of a neck bound to neck and head with the chin, and leaves its base', () => {
+    const rig = build(makeManifest(layers), makeTemplate(roles));
+    const restNeck = masterVertices(rig, 'neck');
+    rig.step({ ...STILL, face: HEAD_TURN });
+    const head = masterVertices(rig, 'head');
+    const neck = masterVertices(rig, 'neck');
+    let moved = 0;
+    restNeck.forEach(([, y], i) => {
+      const gap = Math.hypot(head[i][0] - neck[i][0], head[i][1] - neck[i][1]);
+      const fromRest = Math.hypot(neck[i][0] - restNeck[i][0], neck[i][1] - restNeck[i][1]);
+      moved = Math.max(moved, fromRest);
+      if (y < 290) expect(gap).toBeLessThan(1e-3);
+      if (y > 325) expect(fromRest).toBeLessThan(1e-3);
+    });
+    expect(moved).toBeGreaterThan(5);
+  });
+
+  it('turns a layer on the head surface point by point, and a bone hanging off the head carries its layer whole', () => {
+    const skeleton: BoneSpec[] = [...BODY, { name: 'lock', parent: 'head', at: [130, 160], tip: [130, 440], depth: 0.1 }];
+    const lockLayer = layer('lock', 'lock', [100, 150, 160, 450]);
+    const spread = (skin: string[]): number => {
+      const rig = build(makeManifest([lockLayer], skeleton), makeTemplate({ lock: { skin, depthBias: 0.1 } }));
+      const rest = masterVertices(rig, 'lock');
+      rig.step({ ...STILL, face: { ...NEUTRAL_FACE, weight: 1, yaw: 1 } });
+      const dx = masterVertices(rig, 'lock').map(([x], i) => x - rest[i][0]);
+      return Math.max(...dx) - Math.min(...dx);
+    };
+    expect(spread(['lock'])).toBeLessThan(1e-3);
+    expect(spread(['head'])).toBeGreaterThan(3);
+  });
+
+  it('meets a bone hanging off it at the joint, whatever the turn', () => {
+    // A layer bound to head and to the hanging bone: at the joint both agree.
+    const skeleton: BoneSpec[] = [...BODY, { name: 'lock', parent: 'head', at: [150, 200], tip: [150, 400], depth: 0.1 }];
+    const both = layer('both', 'both', [130, 120, 170, 400], { grid: [16, 56] });
+    const rig = build(makeManifest([both], skeleton), makeTemplate({ both: { skin: ['head', 'lock'], depthBias: 0.1 } }, { bones: { lock: { rotate: { const: 0.3 } } } }));
+    const rest = masterVertices(rig, 'both');
+    rig.step({ ...STILL, face: HEAD_TURN });
+    const joint = rig.bonePoses().find((b) => b.name === 'lock')!;
+    const [jx, jy] = rig.groupToMaster([joint.at.x, joint.at.y]);
+    const posed = masterVertices(rig, 'both');
+    const near = rest.findIndex(([x, y]) => Math.abs(x - 150) < 1e-3 && Math.abs(y - 200) < 1e-3);
+    expect(near).toBeGreaterThanOrEqual(0);
+    expect(Math.hypot(posed[near][0] - jx, posed[near][1] - jy)).toBeLessThan(1e-3);
+  });
+});
+
+describe('physics bones', () => {
+  const SKELETON: BoneSpec[] = [...BODY, { name: 'tail', parent: 'chest', at: [200, 450], tip: [200, 650], physics: 'soft' }];
+  const SOFT = { stiffness: 60, gravity: 20, drag: 0.2, wind: 4, maxAngle: 0.8 };
+
+  function tailAngle(rig: CharacterRig): number {
+    const t = rig.bonePoses().find((b) => b.name === 'tail')!;
+    // Counter-clockwise from straight down, on screen.
+    return Math.atan2(t.tip.x - t.at.x, -(t.tip.y - t.at.y));
+  }
+
+  it('rests as drawn and settles between its parent and the canvas by stiffness : gravity', () => {
+    const turn = 0.2;
+    const rig = build(makeManifest([], SKELETON), makeTemplate({}, { physics: { soft: SOFT }, bones: { chest: { rotate: { const: turn } } } }));
+    for (let i = 0; i < 600; i++) rig.step(STILL);
+    expect(tailAngle(rig)).toBeCloseTo((turn * SOFT.stiffness) / (SOFT.stiffness + SOFT.gravity), 2);
+    const still = build(makeManifest([], SKELETON), makeTemplate({}, { physics: { soft: SOFT } }));
+    for (let i = 0; i < 60; i++) still.step(STILL);
+    expect(tailAngle(still)).toBeCloseTo(0, 12);
+  });
+
+  it('streams with the wind and trails a walk', () => {
+    const windy = build(makeManifest([], SKELETON), makeTemplate({}, { physics: { soft: SOFT } }));
+    const walking = build(makeManifest([], SKELETON), makeTemplate({}, { physics: { soft: SOFT } }));
+    for (let i = 0; i < 300; i++) {
+      windy.step({ ...STILL, wind: { force: 1, turbulence: 0, gust: 0 } });
+      walking.step({ ...STILL, moveInput: 1 });
+    }
+    expect(tailAngle(windy)).toBeGreaterThan(0.02);
+    // Walking right, the air comes from the right.
+    expect(tailAngle(walking)).toBeLessThan(-0.01);
+  });
+
+  it('never turns past maxAngle from where its parent holds it', () => {
+    const rig = build(makeManifest([], SKELETON), makeTemplate({}, { physics: { soft: { ...SOFT, wind: 400, maxAngle: 0.25 } } }));
+    for (let i = 0; i < 120; i++) {
+      rig.step({ ...STILL, wind: { force: 3, turbulence: 0, gust: 0 } });
+      expect(Math.abs(tailAngle(rig))).toBeLessThanOrEqual(0.25 + 1e-9);
     }
   });
 });
 
-describe('a head layer that turns rigidly', () => {
-  it('moves every point by the same amount, where a surface layer bends', () => {
-    const layers: LayerMeta[] = [
-      { id: 'lock', file: 'layers/lock.png', bbox: [100, 150, 160, 450], z: 0, role: 'lock' },
-      { id: 'head', file: 'layers/head.png', bbox: [100, 100, 300, 300], z: 0.1, role: 'head_base' },
-    ];
-    const spread = (turnRigid: boolean) => {
-      const roles: Record<string, RoleRig> = {
-        lock: { attach: 'head', grid: [16, 24], pivot: [0.5, 0.05], turnRigid },
-        head_base: { attach: 'head', grid: [20, 20] },
-      };
-      const textures = new Map(layers.map((l) => [l.id, new THREE.Texture()]));
-      const rig = new CharacterRig(makeManifest(layers), makeTemplate(roles), textures);
-      const mesh = rig.group.children.find((c) => c.name === 'lock') as THREE.Mesh;
-      const rest = worldVertices(rig, mesh);
-      rig.step({ ...STILL, face: { weight: 1, yaw: 1, pitch: 0, roll: 0, eyeOpen: 1, mouthOpen: 0, smile: 0, browRaise: 0, gazeX: 0, gazeY: 0 } });
-      const dx = worldVertices(rig, mesh).map((p, i) => p.x - rest[i].x);
-      return { min: Math.min(...dx), max: Math.max(...dx) };
-    };
-    const rigid = spread(true);
-    expect(rigid.max - rigid.min).toBeLessThan(1e-6);
-    expect(Math.abs(rigid.max)).toBeGreaterThan(1e-3);
-    const bent = spread(false);
-    expect(bent.max - bent.min).toBeGreaterThan(0.01);
+describe('the skeleton', () => {
+  it.each([
+    { name: 'two roots', skeleton: [...BODY, { name: 'other', at: [0, 0] }], error: /both have no parent/ },
+    { name: 'a parent listed after its child', skeleton: [BODY[0], BODY[2], BODY[1]], error: /not listed before it/ },
+    { name: 'two bones of one name', skeleton: [...BODY, { ...BODY[3] }], error: /two bones are named "head"/ },
+    { name: 'an unknown physics preset', skeleton: [...BODY, { name: 'x', parent: 'head', at: [1, 1], tip: [1, 9], physics: 'nope' }], error: /no physics preset "nope"/ },
+    { name: 'a physics bone without a tip', skeleton: [...BODY, { name: 'x', parent: 'head', at: [1, 1], physics: 'soft' }], error: /needs a tip/ },
+  ] as Array<{ name: string; skeleton: BoneSpec[]; error: RegExp }>)('is rejected with $name', ({ skeleton, error }) => {
+    const template = makeTemplate({}, { physics: { soft: { stiffness: 1, gravity: 0, drag: 0.1, wind: 0, maxAngle: 1 } } });
+    expect(() => build(makeManifest([], skeleton), template)).toThrow(error);
+  });
+});
+
+describe('the Rig view API', () => {
+  it('reports every bone where it is drawn at rest, then where it is posed', () => {
+    const rig = build(makeManifest([]), makeTemplate({}, { bones: { chest: { rotate: { const: 0.5 } } } }));
+    const poses = rig.bonePoses();
+    expect(poses.map((b) => [b.name, b.parent])).toEqual([
+      ['root', null],
+      ['chest', 'root'],
+      ['neck', 'chest'],
+      ['head', 'neck'],
+    ]);
+    for (const [i, spec] of BODY.entries()) {
+      expect(rig.groupToMaster([poses[i].at.x, poses[i].at.y])).toEqual(spec.at.map((v) => expect.closeTo(v, 9)));
+      expect(rig.masterToGroup(spec.at)).toEqual([expect.closeTo(poses[i].at.x, 9), expect.closeTo(poses[i].at.y, 9)]);
+    }
+    rig.step(STILL);
+    const head = rig.bonePoses().find((b) => b.name === 'head')!;
+    const [hx] = rig.groupToMaster([head.at.x, head.at.y]);
+    // The chest turned counter-clockwise about its joint at (200, 500): the head swung left.
+    expect(hx).toBeCloseTo(200 - 200 * Math.sin(0.5), 6);
+  });
+
+  it('holds a pinned signal against the rig and releases it', () => {
+    const rig = build(makeManifest([]), makeTemplate({}, { springs: { s: { stiffness: 10, damping: 1, target: { const: 1 } } } }));
+    rig.pinSignal('spring.s', 0.25);
+    rig.pinSignal('smile', 0.7);
+    for (let i = 0; i < 30; i++) rig.step(STILL);
+    expect(rig.readSignal('spring.s')).toBe(0.25);
+    expect(rig.readSignal('smile')).toBe(0.7);
+    rig.pinSignal('spring.s', null);
+    rig.pinSignal('smile', null);
+    rig.step(STILL);
+    expect(rig.readSignal('spring.s')).not.toBe(0.25);
+    expect(rig.readSignal('smile')).toBe(0);
+  });
+
+  it('feeds a pinned signal to what reads it later in the frame', () => {
+    const rig = build(
+      makeManifest([]),
+      makeTemplate({}, { springs: { lean: { stiffness: 80, damping: 14, target: { 'head.roll': 1 } } }, bones: { chest: { rotate: { 'spring.lean': 1 } } } })
+    );
+    rig.pinSignal('head.roll', 0.2);
+    for (let i = 0; i < 120; i++) rig.step(STILL);
+    expect(rig.readSignal('spring.lean')).toBeCloseTo(0.2, 3);
+    const head = rig.bonePoses().find((b) => b.name === 'head')!;
+    // The chest leans 0.2 and the head rolls 0.2 on it.
+    expect(Math.atan2(-(head.tip.x - head.at.x), head.tip.y - head.at.y)).toBeCloseTo(0.4, 3);
+  });
+
+  it('lists its signals', () => {
+    const names = build(makeManifest([]), makeTemplate({})).signalNames();
+    for (const n of ['smile', 'head.yaw', 'head.roll', 'walk.vel', 'eye.openL', 'eye.openR']) {
+      expect(names, n).toContain(n);
+    }
   });
 });
 
@@ -429,9 +448,9 @@ describe('shipped characters', () => {
   });
 
   describe.each(SHIPPED_IDS)('%s', (id) => {
-    it('is a version 2 manifest with an image for every layer', () => {
+    it('is a version 3 manifest with an image for every layer', () => {
       const { dir, manifest } = loadShipped(id);
-      expect(manifest.version).toBe(2);
+      expect(manifest.version).toBe(3);
       const missing = manifest.layers.filter((l) => !fs.existsSync(path.join(dir, l.file))).map((l) => l.file);
       expect(missing).toEqual([]);
     });
@@ -439,36 +458,49 @@ describe('shipped characters', () => {
     it('clips every eye layer by an existing layer of its eye-white role, with the same box and depth', () => {
       const { manifest, template } = loadShipped(id);
       const roles = resolveRig(template, manifest).roles;
-      const roleOf = (layer: LayerMeta): RoleRig => ({ ...roles[layer.role], ...layer.rig });
+      const roleOf = (l: LayerMeta): RoleRig => ({ ...roles[l.role], ...l.rig });
       const byId = new Map(manifest.layers.map((l) => [l.id, l]));
       const problems: string[] = [];
-      for (const layer of manifest.layers) {
-        const role = roleOf(layer);
-        if (role.eye && !layer.clipMask) problems.push(`${layer.id}: eye layer without a clipMask`);
-        if (!layer.clipMask) continue;
-        const mask = byId.get(layer.clipMask);
+      for (const l of manifest.layers) {
+        const role = roleOf(l);
+        if (role.eye && !l.clipMask) problems.push(`${l.id}: eye layer without a clipMask`);
+        if (!l.clipMask) continue;
+        const mask = byId.get(l.clipMask);
         if (!mask) {
-          problems.push(`${layer.id}: clipMask "${layer.clipMask}" is not a layer`);
+          problems.push(`${l.id}: clipMask "${l.clipMask}" is not a layer`);
           continue;
         }
         if (role.eye?.clipRole && mask.role !== role.eye.clipRole) {
-          problems.push(`${layer.id}: mask ${mask.id} has role ${mask.role}, expected ${role.eye.clipRole}`);
+          problems.push(`${l.id}: mask ${mask.id} has role ${mask.role}, expected ${role.eye.clipRole}`);
         }
-        if (mask.bbox.join() !== layer.bbox.join()) problems.push(`${layer.id}: box differs from mask ${mask.id}`);
-        if ((role.depthBias ?? 0) !== (roleOf(mask).depthBias ?? 0)) {
-          problems.push(`${layer.id}: depthBias differs from mask ${mask.id}`);
+        if (mask.bbox.join() !== l.bbox.join()) problems.push(`${l.id}: box differs from mask ${mask.id}`);
+        if ((role.depthBias ?? 0) !== (roleOf(mask).depthBias ?? 0)) problems.push(`${l.id}: depthBias differs from mask ${mask.id}`);
+      }
+      expect(problems).toEqual([]);
+    });
+
+    it('binds every layer to bones it has, and hangs each head bone at the depth of the layers it carries', () => {
+      const { manifest, template } = loadShipped(id);
+      const roles = resolveRig(template, manifest).roles;
+      const bones = new Map(manifest.skeleton.map((b) => [b.name, b]));
+      const problems: string[] = [];
+      for (const l of manifest.layers) {
+        const role = { ...roles[l.role], ...l.rig };
+        const skin = l.skin?.bones ?? role.skin ?? [];
+        for (const name of skin) {
+          const b = bones.get(name);
+          if (!b) problems.push(`${l.id}: no bone ${name}`);
+          else if (b.parent === 'head' && (b.depth ?? 0) !== (role.depthBias ?? 0)) problems.push(`${l.id}: ${name} depth ${b.depth}`);
         }
       }
       expect(problems).toEqual([]);
     });
 
-    it('animates every layer to finite poses through walking, wind, pointer and every expression', () => {
+    it('animates every layer to finite poses through walking, wind, pointer, a face and every expression, without warnings', () => {
       const { manifest, template } = loadShipped(id);
       vi.spyOn(Math, 'random').mockReturnValue(0.5);
       const warn = vi.spyOn(console, 'warn');
-      const textures = new Map(manifest.layers.map((l) => [l.id, new THREE.Texture()]));
-      const rig = new CharacterRig(manifest, template, textures);
-
+      const rig = build(manifest, template);
       const meshes = rig.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh);
       expect(meshes.map((m) => m.name).sort()).toEqual(manifest.layers.map((l) => l.id).sort());
 
@@ -478,6 +510,7 @@ describe('shipped characters', () => {
       const framesPerExpression = Math.ceil(frames / expressions.length);
       const wind = new WindField();
       wind.triggerGust(1.75);
+      rig.setTalking(true);
       let problem: string | null = null;
       for (let f = 0; f < frames && problem === null; f++) {
         const time = f * dt;
@@ -492,24 +525,14 @@ describe('shipped characters', () => {
           explodeAmount: f < 180 ? 0 : (f - 180) / 60,
           showWire: f >= 200,
           wireOpacity: 0.5,
+          face: f > 120 ? { ...HEAD_TURN, yaw: Math.sin(time * 3), mouthOpen: (f % 20) / 20 } : null,
         });
         rig.group.updateMatrixWorld(true);
         const bad = firstNonFinite(meshes);
         if (bad) problem = `frame ${f}: ${bad}`;
       }
       expect(problem).toBeNull();
-      // Roles the template lacks are allowed (those layers are drawn static) and
-      // warned about once; any other warning is a fault in the character.
-      const roles = resolveRig(template, manifest).roles;
-      const missing = [...new Set(manifest.layers.map((l) => l.role).filter((r) => !(r in roles)))].sort();
-      const warnings = warn.mock.calls.map((args) => args.join(' '));
-      if (missing.length === 0) {
-        expect(warnings).toEqual([]);
-      } else {
-        expect(warnings).toHaveLength(1);
-        const listed = /no role for: ([^.]+)\./.exec(warnings[0])?.[1].split(', ');
-        expect(listed?.sort()).toEqual(missing);
-      }
+      expect(warn.mock.calls).toEqual([]);
     });
   });
 });

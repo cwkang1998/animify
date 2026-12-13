@@ -12,10 +12,6 @@ export interface VertexDeformContext {
   x: number;
   /** Local rest Y relative to mesh center */
   y: number;
-  /** Local X relative to layer pivot */
-  px: number;
-  /** Local Y relative to layer pivot */
-  py: number;
 }
 
 /** A vertex's displacement from its rest position, in mesh-local units. */
@@ -33,7 +29,8 @@ const MIN_SEGMENTS = 16;
 /**
  * A textured plane subdivided into a grid that can be bent per vertex. It keeps the
  * rest positions, so each frame's deformation starts from rest, and a wireframe
- * overlay shares the live geometry.
+ * overlay shares the live geometry. Vertex i sits at row floor(i / (segX + 1)),
+ * column i % (segX + 1), row 0 at the top.
  */
 export class DeformableLayer {
   public readonly id: string;
@@ -47,17 +44,16 @@ export class DeformableLayer {
   public readonly restX: number;
   public readonly restY: number;
   public readonly restZ: number;
-  public readonly pivotLocalX: number;
-  public readonly pivotLocalY: number;
   public readonly segX: number;
   public readonly segY: number;
 
-  private readonly basePositions: Float32Array;
+  /** Rest positions relative to the mesh centre, xyz per vertex. */
+  public readonly basePositions: Float32Array;
   public readonly uNorm: Float32Array;
   public readonly vNorm: Float32Array;
   public readonly vertexCount: number;
   private readonly scratchOut = { dx: 0, dy: 0, dz: 0 };
-  private readonly scratchCtx: VertexDeformContext = { index: 0, u: 0, v: 0, x: 0, y: 0, px: 0, py: 0 };
+  private readonly scratchCtx: VertexDeformContext = { index: 0, u: 0, v: 0, x: 0, y: 0 };
 
   constructor(opts: {
     id: string;
@@ -66,8 +62,6 @@ export class DeformableLayer {
     restX: number;
     restY: number;
     restZ: number;
-    pivotNormX: number;
-    pivotNormY: number;
     segX: number;
     segY: number;
     material: THREE.ShaderMaterial;
@@ -83,10 +77,6 @@ export class DeformableLayer {
     this.segX = Math.max(MIN_SEGMENTS, opts.segX);
     this.segY = Math.max(MIN_SEGMENTS, opts.segY);
     this.material = opts.material;
-
-    // Pivot: from top-left-origin 0..1 to mesh-local coordinates (origin at the centre).
-    this.pivotLocalX = (opts.pivotNormX - 0.5) * opts.width;
-    this.pivotLocalY = (0.5 - opts.pivotNormY) * opts.height;
 
     this.geometry = new THREE.PlaneGeometry(opts.width, opts.height, this.segX, this.segY);
     const pos = this.geometry.attributes.position as THREE.BufferAttribute;
@@ -130,6 +120,16 @@ export class DeformableLayer {
     this.mesh.visible = alpha > 0.004;
   }
 
+  /** The live vertex positions (xyz, relative to the mesh centre); call `commit` after writing them. */
+  public get positions(): Float32Array {
+    return this.geometry.attributes.position.array as Float32Array;
+  }
+
+  /** Uploads positions written through `positions`. */
+  public commit(): void {
+    this.geometry.attributes.position.needsUpdate = true;
+  }
+
   /** Moves every vertex to its rest position plus what `fn` writes into `out`. */
   public deform(fn: VertexDeformFn): void {
     const pos = this.geometry.attributes.position as THREE.BufferAttribute;
@@ -147,8 +147,6 @@ export class DeformableLayer {
       ctx.v = this.vNorm[i];
       ctx.x = bx;
       ctx.y = by;
-      ctx.px = bx - this.pivotLocalX;
-      ctx.py = by - this.pivotLocalY;
       out.dx = 0;
       out.dy = 0;
       out.dz = 0;

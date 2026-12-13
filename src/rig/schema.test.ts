@@ -61,12 +61,15 @@ describe('shipped files validate', () => {
 
 describe('character schema', () => {
   const minimal = (): Record<string, unknown> => ({
-    version: 2,
+    version: 3,
     name: 'Mia',
     template: 'anime_humanoid',
     masterWidth: 400,
     masterHeight: 600,
-    headPivot: [200, 180],
+    skeleton: [
+      { name: 'root', at: [200, 590] },
+      { name: 'head', parent: 'root', at: [200, 225], tip: [200, 45] },
+    ],
     layers: [
       { id: 'head_base', role: 'head_base', file: 'layers/head_base.png', bbox: [120, 40, 280, 220], z: 0 },
       { id: 'eye_sclera_left', role: 'eye_sclera', file: 'layers/eye.png', bbox: [210, 110, 250, 150], z: 0.1 },
@@ -85,9 +88,9 @@ describe('character schema', () => {
     expect(errorsOf(validateCharacter, minimal())).toEqual([]);
   });
 
-  it('rejects a manifest without layers', () => {
+  it.each(['layers', 'skeleton'])('rejects a manifest without %s', (field) => {
     const manifest = minimal();
-    delete manifest.layers;
+    delete manifest[field];
     expect(errorsOf(validateCharacter, manifest)).not.toEqual([]);
   });
 
@@ -99,8 +102,8 @@ describe('character schema', () => {
     }
   });
 
-  it('rejects any version but 2', () => {
-    for (const version of [1, 3, '2']) {
+  it('rejects any version but 3', () => {
+    for (const version of [1, 2, 4, '3']) {
       expect(errorsOf(validateCharacter, { ...minimal(), version }), String(version)).not.toEqual([]);
     }
   });

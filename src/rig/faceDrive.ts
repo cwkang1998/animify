@@ -16,11 +16,20 @@ export interface FaceDrive {
   pitch: number;
   /** Head tilt in radians, counter-clockwise on screen. */
   roll: number;
-  /** 0 = closed, 1 = relaxed open, a little above 1 = wide. */
+  /** Mean of eyeOpenL and eyeOpenR: 0 = closed, 1 = relaxed open, a little above 1 = wide. */
   eyeOpen: number;
+  /** Like eyeOpen, per eye: the eye on the viewer's left / right of the screen. */
+  eyeOpenL: number;
+  eyeOpenR: number;
   /** 0..1 */
   mouthOpen: number;
-  /** 0..1 */
+  /** -1 = lips rounded (pucker, O/U) .. 0 = relaxed .. 1 = stretched wide (E/I, a broad smile). */
+  mouthWide: number;
+  /** -1 = corners down (frown) .. 1 = corners up (smile). */
+  mouthForm: number;
+  /** -1..1, the whole mouth shifted toward the viewer's left / right (+). */
+  mouthShiftX: number;
+  /** 0..1, the smiling half of mouthForm. */
   smile: number;
   /** -1 (frown) .. 1 (raised). */
   browRaise: number;
@@ -35,7 +44,12 @@ export const NEUTRAL_FACE: Readonly<FaceDrive> = Object.freeze({
   pitch: 0,
   roll: 0,
   eyeOpen: 1,
+  eyeOpenL: 1,
+  eyeOpenR: 1,
   mouthOpen: 0,
+  mouthWide: 0,
+  mouthForm: 0,
+  mouthShiftX: 0,
   smile: 0,
   browRaise: 0,
   gazeX: 0,
@@ -47,7 +61,8 @@ const BROW_TRAVEL = 0.014;
 
 /**
  * Writes the face into the signal table so rig templates can read it directly:
- * face.weight, face.yaw, face.pitch, face.roll, face.eyeOpen, face.mouthOpen,
+ * face.weight, face.yaw, face.pitch, face.roll, face.eyeOpen, face.eyeOpenL,
+ * face.eyeOpenR, face.mouthOpen, face.mouthWide, face.mouthForm, face.mouthShiftX,
  * face.smile, face.browRaise, face.gazeX, face.gazeY.
  */
 export function publishFaceSignals(sig: SignalTable, face: FaceDrive | null | undefined): void {
@@ -57,7 +72,12 @@ export function publishFaceSignals(sig: SignalTable, face: FaceDrive | null | un
   sig.set('face.pitch', f.pitch);
   sig.set('face.roll', f.roll);
   sig.set('face.eyeOpen', f.eyeOpen);
+  sig.set('face.eyeOpenL', f.eyeOpenL);
+  sig.set('face.eyeOpenR', f.eyeOpenR);
   sig.set('face.mouthOpen', f.mouthOpen);
+  sig.set('face.mouthWide', f.mouthWide);
+  sig.set('face.mouthForm', f.mouthForm);
+  sig.set('face.mouthShiftX', f.mouthShiftX);
   sig.set('face.smile', f.smile);
   sig.set('face.browRaise', f.browRaise);
   sig.set('face.gazeX', f.gazeX);
@@ -80,12 +100,15 @@ export function applyFaceToBrows(sig: SignalTable, face: FaceDrive | null | unde
 /**
  * How closed the eyes are this frame: the automatic blink when nobody is driving,
  * the performer's own eyes when they are. Values past 1 mean wide open and come
- * back as a negative closure, which widens the eye a little.
+ * back as a negative closure, which widens the eye a little. `side` picks one eye
+ * as the viewer sees it (so a wink closes only that eye); without it, both eyes'
+ * mean.
  */
-export function blendBlink(autoClose: number, face: FaceDrive | null | undefined): number {
+export function blendBlink(autoClose: number, face: FaceDrive | null | undefined, side?: 'L' | 'R'): number {
   const w = clamp(face?.weight ?? 0, 0, 1);
   if (!face || w <= 0) return autoClose;
-  const faceClose = clamp(1 - face.eyeOpen, -0.15, 1);
+  const open = side === 'L' ? face.eyeOpenL : side === 'R' ? face.eyeOpenR : face.eyeOpen;
+  const faceClose = clamp(1 - open, -0.15, 1);
   return lerp(autoClose, faceClose, w);
 }
 

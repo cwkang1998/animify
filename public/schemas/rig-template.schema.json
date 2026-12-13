@@ -42,37 +42,17 @@
         "pitch": {
           "$ref": "#/definitions/Linear"
         },
-        "roll": {
-          "$ref": "#/definitions/Linear"
-        },
         "rollLimit": {
           "type": "number"
-        },
-        "shift": {
-          "type": "object",
-          "properties": {
-            "x": {
-              "$ref": "#/definitions/Linear"
-            },
-            "y": {
-              "$ref": "#/definitions/Linear"
-            }
-          },
-          "required": [
-            "x",
-            "y"
-          ],
-          "additionalProperties": false
         }
       },
       "required": [
         "yaw",
         "pitch",
-        "roll",
-        "rollLimit",
-        "shift"
+        "rollLimit"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "The head turn: `yaw` and `pitch` (-1..1, a tracked face adds its own) turn the `head` bone's layers on a rounded head; the roll is `bones.head.rotate`, eased into +-`rollLimit` radians."
     },
     "eyes": {
       "type": "object",
@@ -146,66 +126,22 @@
       ],
       "additionalProperties": false
     },
-    "root": {
+    "bones": {
       "type": "object",
-      "properties": {
-        "y": {
-          "$ref": "#/definitions/Linear"
-        }
+      "additionalProperties": {
+        "$ref": "#/definitions/BoneChannels"
       },
-      "required": [
-        "y"
-      ],
-      "additionalProperties": false
+      "description": "Bone motion by bone name; bones the character lacks are ignored."
     },
-    "body": {
+    "physics": {
       "type": "object",
-      "properties": {
-        "roll": {
-          "$ref": "#/definitions/Linear"
-        },
-        "yaw": {
-          "$ref": "#/definitions/Linear"
-        },
-        "turn": {
-          "type": "number"
-        }
+      "additionalProperties": {
+        "$ref": "#/definitions/PhysicsPreset"
       },
-      "required": [
-        "roll",
-        "yaw",
-        "turn"
-      ],
-      "additionalProperties": false,
-      "description": "The upper body following the head, as in Live2D's BodyAngle params: above the hips the body leans by `roll` radians (about the hips) and turns by `yaw` (the shoulders shift sideways by `turn` world units at yaw 1), both fading in from the hips up to the top of the torso, so the head, neck, shoulders and arms bend as one. Drive them from springs on the head's pose so the body follows a little later than the head. Needs a `torso` layer to find the hips; without the section (or the layer) the body stays put."
+      "description": "Physics presets, by the name a bone's `physics` gives."
     },
     "mouth": {
-      "type": "object",
-      "properties": {
-        "openParam": {
-          "type": "string"
-        },
-        "closedParams": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "smileParam": {
-          "type": "string",
-          "description": "The smiling closed mouth, one of `closedParams`, and not the only one. A tracked face's smile (0..1) is the fraction of the closed mouth it takes, or the expression's own value when that is larger; the other closed params share the rest. Without it the closed params keep the expression's proportions under a tracked face too."
-        },
-        "talk": {
-          "$ref": "#/definitions/TalkSpec"
-        }
-      },
-      "required": [
-        "openParam",
-        "closedParams",
-        "talk"
-      ],
-      "additionalProperties": false,
-      "description": "The mouth that talking and a tracked face drive. Both set how open it is: the open param takes that, and the closed params share what is left in proportion to the expression's values; when they are all near 0 (an open-mouth expression) the first one takes it, so a closed mouth always shows. While talking, the open mouth follows `talk` (signals `talk.open` and `talk.active`). Without this section neither moves the mouth params. All of them must be in `params`."
+      "$ref": "#/definitions/MouthSpec"
     },
     "roles": {
       "type": "object",
@@ -221,7 +157,8 @@
     "springs",
     "head",
     "eyes",
-    "root",
+    "bones",
+    "physics",
     "roles"
   ],
   "additionalProperties": false,
@@ -329,6 +266,111 @@
       ],
       "additionalProperties": false
     },
+    "BoneChannels": {
+      "type": "object",
+      "properties": {
+        "rotate": {
+          "$ref": "#/definitions/Linear"
+        },
+        "x": {
+          "$ref": "#/definitions/Linear"
+        },
+        "y": {
+          "$ref": "#/definitions/Linear"
+        },
+        "scaleX": {
+          "$ref": "#/definitions/Linear"
+        },
+        "scaleY": {
+          "$ref": "#/definitions/Linear"
+        }
+      },
+      "additionalProperties": false,
+      "description": "How a bone moves on top of its rest pose, each a weighted sum of signals: `rotate` in radians, counter-clockwise on screen, about the bone's joint; `x`, `y` in world units (y up) in the parent's frame; `scaleX`, `scaleY` added to 1, along the screen axes at rest. The `head` bone's `rotate` is the head's roll: the rig adds a tracked face's roll and eases it into `head.rollLimit`."
+    },
+    "PhysicsPreset": {
+      "type": "object",
+      "properties": {
+        "stiffness": {
+          "type": "number",
+          "description": "Pull toward the parent-relative rest direction, 1/s^2. Alone, the bone swings at sqrt(stiffness) / 2pi Hz.",
+          "minimum": 0
+        },
+        "drag": {
+          "type": "number",
+          "description": "Fraction of the tip's speed (relative to its joint) lost per 1/60 s.",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "gravity": {
+          "type": "number",
+          "description": "Pull toward the rest direction on the canvas, 1/s^2. With the parent turned by an angle, the bone settles turned by angle * stiffness / (stiffness + gravity).",
+          "minimum": 0
+        },
+        "wind": {
+          "type": "number",
+          "description": "Push toward screen right per unit of air speed (`wind.force` less `walk.vel`, so walking right blows the bone left), in bone lengths / s^2."
+        },
+        "maxAngle": {
+          "type": "number",
+          "description": "Furthest the bone turns from its parent-relative rest direction, radians.",
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "stiffness",
+        "drag",
+        "gravity",
+        "wind",
+        "maxAngle"
+      ],
+      "additionalProperties": false,
+      "description": "A physics bone swings from its joint: its tip is pulled toward its rest direction as its parent holds it (`stiffness`) and toward its rest direction on the canvas (`gravity`), so the drawn pose is the resting pose and a tilted head still lets the hair hang. Its parent moving, the wind and walking swing it. Simulated at a fixed 120 Hz, so it moves alike at any frame rate."
+    },
+    "MouthSpec": {
+      "type": "object",
+      "properties": {
+        "openParam": {
+          "type": "string",
+          "description": "Expression param: how open the mouth is, 0..1."
+        },
+        "wideParam": {
+          "type": "string",
+          "description": "Expression param for `mouth.wide`; 0 without it."
+        },
+        "formParam": {
+          "type": "string",
+          "description": "Expression param for `mouth.smile`; 0 without it."
+        },
+        "closedParams": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Params of the closed-mouth layers (a plain line, a cat smile). The rig scales them to share 1 - `mouth.openFade` in the expression's proportions; when they are all near 0 (an open-mouth expression) the first takes it, so a closed mouth shows whenever talking or a face closes the mouth.",
+          "minItems": 1
+        },
+        "smileParam": {
+          "type": "string",
+          "description": "A closed param drawn as a smile (a cat mouth), not the only one: a tracked face's smile (0..1) is the share of the closed mouth it takes, or the expression's own share when larger; the others share the rest."
+        },
+        "fade": {
+          "type": "number",
+          "description": "How far the mouth opens before the open mouth has fully replaced the closed one; `mouth.openFade` rises from 0 to 1 over it. Default 0.12.",
+          "exclusiveMinimum": 0
+        },
+        "talk": {
+          "$ref": "#/definitions/TalkSpec"
+        }
+      },
+      "required": [
+        "openParam",
+        "closedParams",
+        "talk"
+      ],
+      "additionalProperties": false,
+      "description": "The mouth that the expression, talking and a tracked face shape together. The rig computes `mouth.open` (0..1), `mouth.wide` (-1 rounded .. 1 stretched), `mouth.smile` (-1 corners down .. 1 corners up) and `mouth.shiftX` (-1..1, screen right +): the expression's params, then talking over them by how far it has eased in, then a tracked face over both by its weight. Mouth layers read these signals. All params named here must be in the template's `params`."
+    },
     "TalkSpec": {
       "type": "object",
       "properties": {
@@ -391,47 +433,16 @@
     "RoleRig": {
       "type": "object",
       "properties": {
-        "attach": {
-          "type": "string",
-          "enum": [
-            "head",
-            "body"
-          ],
-          "description": "`head` layers follow head yaw, pitch and roll; `body` layers stay at rest."
+        "skin": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Bones the role's layers bind to (one bone = rigid). Bones the character lacks are dropped; a layer left with none binds to the skeleton's root, with a warning. Default: the root."
         },
         "depthBias": {
           "type": "number",
-          "description": "Head layers only: how far the layer sits in front of (+) or behind (-) the face surface, in head radii. The head turn moves each point by its depth on a rounded head plus this, so front hair leads the face and back hair trails it."
-        },
-        "rollFactor": {
-          "type": "number",
-          "description": "Head layers only: fraction of head roll the mesh turns by, about its own pivot (the pivot itself always rides the head). Default 1."
-        },
-        "followHead": {
-          "$ref": "#/definitions/MaskSpec",
-          "description": "Body layers only: how much each point rides with the head, 0..1, as a mask. A neck whose top is tucked under the chin uses it, so the chin never comes away from the neck however far the head turns, nods or tilts."
-        },
-        "turnRigid": {
-          "type": "boolean",
-          "description": "Head layers only: turn the whole layer by the head turn at its pivot rather than point by point on the head's surface. For parts that hang off the head (side locks, ears, a bow, back hair), whose far ends would otherwise stay pinned while their roots slide; their springs supply the lag instead."
-        },
-        "offset": {
-          "type": "object",
-          "properties": {
-            "x": {
-              "$ref": "#/definitions/Linear"
-            },
-            "y": {
-              "$ref": "#/definitions/Linear"
-            },
-            "z": {
-              "$ref": "#/definitions/Linear"
-            }
-          },
-          "additionalProperties": false
-        },
-        "rotation": {
-          "$ref": "#/definitions/Linear"
+          "description": "Layers bound to the `head` bone: how far in front of (+) or behind (-) the face surface the layer sits, in head radii. The head turn moves each point by its depth on a rounded head plus this, so front hair leads the face."
         },
         "opacity": {
           "$ref": "#/definitions/Linear",
@@ -459,15 +470,6 @@
           "additionalProperties": false,
           "description": "Layers drawn through an eye-white clip mask (the layer needs `clipMask`, with the same box and depthBias as the mask layer). `clipRole` names the mask's role, so the importer can pair iris_left with eye_sclera_left."
         },
-        "pivot": {
-          "type": "array",
-          "items": {
-            "type": "number"
-          },
-          "minItems": 2,
-          "maxItems": 2,
-          "description": "Default pivot for layers of this role, [0..1] inside the layer's box, top-left origin."
-        },
         "grid": {
           "type": "array",
           "items": {
@@ -492,6 +494,51 @@
         }
       },
       "additionalProperties": false
+    },
+    "DeformerSpec": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/FieldDeformer"
+        },
+        {
+          "$ref": "#/definitions/WaveDeformer"
+        }
+      ],
+      "description": "Deformers reshape a layer in its own rest space, before the bones move it."
+    },
+    "FieldDeformer": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "field"
+        },
+        "mask": {
+          "$ref": "#/definitions/MaskSpec"
+        },
+        "x": {
+          "$ref": "#/definitions/Linear"
+        },
+        "y": {
+          "$ref": "#/definitions/Linear"
+        },
+        "z": {
+          "$ref": "#/definitions/Linear"
+        },
+        "scale": {
+          "type": "string",
+          "enum": [
+            "width",
+            "height"
+          ],
+          "description": "Multiply the displacement by the layer's own width or height."
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "description": "Displaces vertices by mask(u, v) * (x, y, z)."
     },
     "MaskSpec": {
       "anyOf": [
@@ -602,53 +649,6 @@
       ],
       "description": "A scalar function of a vertex's normalized (u, v); an array is a product."
     },
-    "DeformerSpec": {
-      "anyOf": [
-        {
-          "$ref": "#/definitions/FieldDeformer"
-        },
-        {
-          "$ref": "#/definitions/WaveDeformer"
-        },
-        {
-          "$ref": "#/definitions/HingeDeformer"
-        }
-      ]
-    },
-    "FieldDeformer": {
-      "type": "object",
-      "properties": {
-        "type": {
-          "type": "string",
-          "const": "field"
-        },
-        "mask": {
-          "$ref": "#/definitions/MaskSpec"
-        },
-        "x": {
-          "$ref": "#/definitions/Linear"
-        },
-        "y": {
-          "$ref": "#/definitions/Linear"
-        },
-        "z": {
-          "$ref": "#/definitions/Linear"
-        },
-        "scale": {
-          "type": "string",
-          "enum": [
-            "width",
-            "height"
-          ],
-          "description": "Multiply the displacement by the layer's own width or height."
-        }
-      },
-      "required": [
-        "type"
-      ],
-      "additionalProperties": false,
-      "description": "Displaces vertices by mask(u, v) * (x, y, z)."
-    },
     "WaveDeformer": {
       "type": "object",
       "properties": {
@@ -693,37 +693,6 @@
       ],
       "additionalProperties": false,
       "description": "Travelling sine wave: sin(t*speed + u*ku + v*kv + phase) * (amp + gust*gustAmp) * mask."
-    },
-    "HingeDeformer": {
-      "type": "object",
-      "properties": {
-        "type": {
-          "type": "string",
-          "const": "hinge"
-        },
-        "angle": {
-          "$ref": "#/definitions/Linear"
-        },
-        "bend": {
-          "$ref": "#/definitions/Linear"
-        },
-        "bendMask": {
-          "$ref": "#/definitions/MaskSpec"
-        },
-        "bendPivot": {
-          "type": "array",
-          "items": {
-            "type": "number"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        }
-      },
-      "required": [
-        "type"
-      ],
-      "additionalProperties": false,
-      "description": "Rotates vertices about the layer pivot by `angle`. `bend` adds a second rotation weighted by `bendMask`: about `bendPivot` ([u, v] in the layer) when given, which makes a two-bone limb (shoulder + elbow, hip + knee); about the layer pivot otherwise."
     }
   }
 }

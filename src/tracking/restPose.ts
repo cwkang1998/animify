@@ -10,19 +10,31 @@ const MAX_REST_SPEED = 0.5;
 /**
  * Where in each value's spread the resting value sits. Most values use the median.
  * Blinks are brief, so the resting eye sits a little below the median; the mouth
- * is open much of the time while talking, so its rest is lower still.
+ * is open much of the time while talking, so its rest is lower still. Smiles come
+ * and go far more often than frowns, so the resting mouth form sits below the median.
  */
 const PERCENTILE: Record<keyof Calibration, number> = {
   yaw: 0.5,
   pitch: 0.5,
   roll: 0.5,
-  blink: 0.4,
+  blinkL: 0.4,
+  blinkR: 0.4,
   jaw: 0.2,
+  mouthWide: 0.5,
+  mouthForm: 0.35,
+  mouthShiftX: 0.5,
   brow: 0.5,
   gazeX: 0.5,
   gazeY: 0.5,
 };
 const KEYS = Object.keys(PERCENTILE) as Array<keyof Calibration>;
+
+/** The resting-face values of one frame. */
+export function restOf(m: FaceMeasure): Calibration {
+  const out = {} as Calibration;
+  for (const key of KEYS) out[key] = m[key];
+  return out;
+}
 
 /**
  * Learns the performer's resting face from how they hold it most of the time: the
@@ -58,16 +70,7 @@ export class RestPoseLearner {
     const speed = (Math.abs(m.yaw - prev.m.yaw) + Math.abs(m.pitch - prev.m.pitch) + Math.abs(m.roll - prev.m.roll)) / dt;
     if (speed > MAX_REST_SPEED) return;
     this.lastSampleMs = timeMs;
-    this.push({
-      yaw: m.yaw,
-      pitch: m.pitch,
-      roll: m.roll,
-      blink: m.blink,
-      jaw: m.jaw,
-      brow: m.brow,
-      gazeX: m.gazeX,
-      gazeY: m.gazeY,
-    });
+    this.push(restOf(m));
   }
 
   /** The resting face the samples so far point to, or null before the first one. */

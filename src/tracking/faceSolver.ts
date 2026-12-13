@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { softLimit, type FaceDrive } from '../rig/faceDrive';
+import { NEUTRAL_FACE, softLimit, type FaceDrive } from '../rig/faceDrive';
 import type { RawFace } from './faceTracker';
 import { OneEuroFilter } from './oneEuro';
-import { RestPoseLearner } from './restPose';
+import { restOf, RestPoseLearner } from './restPose';
 
 const { clamp, lerp, smoothstep, radToDeg, degToRad } = THREE.MathUtils;
 
@@ -40,21 +40,44 @@ export const DEFAULT_TRACKING: TrackingSettings = {
   autoCalibrate: true,
 };
 
-/** The performer's resting face, learned or captured by Calibrate. Angles in radians, unmirrored. */
+/**
+ * The performer's resting face, learned or captured by Calibrate, in FaceMeasure's
+ * terms (angles in radians, unmirrored image sides).
+ */
 export interface Calibration {
   yaw: number;
   pitch: number;
   roll: number;
-  blink: number;
+  blinkL: number;
+  blinkR: number;
   jaw: number;
+  mouthWide: number;
+  mouthForm: number;
+  mouthShiftX: number;
   brow: number;
   gazeX: number;
   gazeY: number;
 }
 
-export const NO_CALIBRATION: Calibration = { yaw: 0, pitch: 0, roll: 0, blink: 0.08, jaw: 0, brow: 0, gazeX: 0, gazeY: 0 };
+export const NO_CALIBRATION: Calibration = {
+  yaw: 0,
+  pitch: 0,
+  roll: 0,
+  blinkL: 0.08,
+  blinkR: 0.08,
+  jaw: 0,
+  mouthWide: 0,
+  mouthForm: 0,
+  mouthShiftX: 0,
+  brow: 0,
+  gazeX: 0,
+  gazeY: 0,
+};
 
-/** One frame of measurements, in camera image terms (unmirrored, +x image right, +y up). */
+/**
+ * One frame of measurements, in camera image terms (unmirrored, +x image right,
+ * +y up). L and R are image sides: the performer's right eye is on image left.
+ */
 export interface FaceMeasure {
   /** Radians the nose points toward image right. */
   yaw: number;
@@ -62,12 +85,23 @@ export interface FaceMeasure {
   pitch: number;
   /** Radians the head is tilted counter-clockwise in the image. */
   roll: number;
-  /** Mean eyeBlink score. */
-  blink: number;
-  /** Mean eyeWide score. */
-  wide: number;
+  /** eyeBlink score of the eye on image left / right. */
+  blinkL: number;
+  blinkR: number;
+  /** eyeWide score of the eye on image left / right. */
+  eyeWideL: number;
+  eyeWideR: number;
   jaw: number;
-  smile: number;
+  /**
+   * Lips stretched (mouthStretch) minus rounded (mouthPucker, part of mouthFunnel).
+   * A smile widens them too; the solver adds that from mouthForm after removing the
+   * rest, so a frequent smile is not learned into the resting width.
+   */
+  mouthWide: number;
+  /** Mean mouthSmile minus mean mouthFrown. */
+  mouthForm: number;
+  /** Lips moved toward image right (mouthLeft) minus toward image left (mouthRight). */
+  mouthShiftX: number;
   brow: number;
   /** Where the eyes look, toward image right / up. */
   gazeX: number;
@@ -100,6 +134,40 @@ const EYE_OPEN_MARGIN = 0.1;
 const LOOK_DOWN_FREE_DEG = 4;
 const LOOK_DOWN_LIFT_PER_DEG = 0.03;
 const LOOK_DOWN_LIFT_MAX = 0.35;
+/**
+ * Each eye latches shut or open on how open it reads (1 at rest, 0 at the closing
+ * score), at OpenSeeFace's driver thresholds: shut at 0.2, open again only past
+ * 0.55. A score hovering between them (a squint, lowered lids, tracker noise)
+ * leaves the eye as it was instead of fluttering it.
+ */
+const EYE_SHUT_BELOW = 0.2;
+const EYE_OPEN_ABOVE = 0.55;
+/** While open, the lids follow a partial close this far at most (squints, sleepy lids). */
+const EYE_LID_TRAVEL = 0.35;
+const EYE_WIDE_GAIN = 0.15;
+/** How much a smile widens the lips and a funnel (O) rounds them, next to stretch and pucker. */
+const SMILE_WIDENS = 0.5;
+const FUNNEL_ROUNDS = 0.5;
+/** Rest-relative mouth scores to the puppet's -1..1. */
+const MOUTH_WIDE_GAIN = 2;
+const MOUTH_FORM_GAIN = 2;
+const MOUTH_SHIFT_GAIN = 2.5;
+/**
+ * Mouth shape changes smaller than this are tracker noise on a still mouth and are
+ * dropped, so the lips hold still. Smile scores also rise a little with talking
+ * and blinks, so the form's dead zone is wider.
+ */
+const MOUTH_DEAD_ZONE = 0.03;
+const MOUTH_FORM_DEAD_ZONE = 0.05;
+/** How far each resting value may sit from zero, so a long smile or pout is not learned as rest. */
+const REST_LIMITS: ReadonlyArray<[keyof Calibration, number, number]> = [
+  ['blinkL', 0, 0.45],
+  ['blinkR', 0, 0.45],
+  ['jaw', 0, 0.2],
+  ['mouthWide', -0.3, 0.3],
+  ['mouthForm', -0.2, 0.3],
+  ['mouthShiftX', -0.15, 0.15],
+];
 const GAZE_GAIN = 1.8;
 const BROW_GAIN = 2.6;
 /**
@@ -127,23 +195,17 @@ export class FaceSolver {
   private lastMeasure: FaceMeasure | null = null;
   private lastTime = 0;
   private lostFor = Infinity;
-  private readonly out: FaceDrive = {
-    weight: 0,
-    yaw: 0,
-    pitch: 0,
-    roll: 0,
-    eyeOpen: 1,
-    mouthOpen: 0,
-    smile: 0,
-    browRaise: 0,
-    gazeX: 0,
-    gazeY: 0,
-  };
+  private readonly out: FaceDrive = { ...NEUTRAL_FACE };
+  /** Whether each eye (image side) is latched shut. */
+  private readonly eyeShut = { L: false, R: false };
   private readonly head = { yaw: new OneEuroFilter(), pitch: new OneEuroFilter(), roll: new OneEuroFilter() };
   private readonly features = {
-    eye: new OneEuroFilter(),
+    eyeL: new OneEuroFilter(),
+    eyeR: new OneEuroFilter(),
     mouth: new OneEuroFilter(),
-    smile: new OneEuroFilter(),
+    mouthWide: new OneEuroFilter(),
+    mouthForm: new OneEuroFilter(),
+    mouthShiftX: new OneEuroFilter(),
     brow: new OneEuroFilter(),
     gazeX: new OneEuroFilter(),
     gazeY: new OneEuroFilter(),
@@ -199,25 +261,15 @@ export class FaceSolver {
     const k = 1 - Math.exp(-dt / (settled ? REST_FOLLOW_SETTLED : REST_FOLLOW_FIRST));
     const c = this.calibration;
     for (const key of Object.keys(target) as Array<keyof Calibration>) c[key] = lerp(c[key], target[key], k);
-    c.blink = clamp(c.blink, 0, 0.45);
-    c.jaw = clamp(c.jaw, 0, 0.2);
+    limitRest(c);
     if (this.rest.count >= REST_SETTLED_AFTER) this.hasCalibration = true;
   }
 
   /** Takes the face as it is now as the resting face. Returns false if no face is in view. */
   public calibrate(): boolean {
     if (!this.lastMeasure || this.lostFor > 0.2) return false;
-    const m = this.lastMeasure;
-    this.calibration = {
-      yaw: m.yaw,
-      pitch: m.pitch,
-      roll: m.roll,
-      blink: clamp(m.blink, 0, 0.45),
-      jaw: clamp(m.jaw, 0, 0.2),
-      brow: m.brow,
-      gazeX: m.gazeX,
-      gazeY: m.gazeY,
-    };
+    this.calibration = restOf(this.lastMeasure);
+    limitRest(this.calibration);
     this.hasCalibration = true;
     // The learner keeps adjusting from here, but this pose outweighs the last few seconds.
     this.rest.clear();
@@ -239,23 +291,45 @@ export class FaceSolver {
     out.pitch = clamp(this.head.pitch.filter(softLimit((m.pitch - c.pitch) / degToRad(s.pitchRange), 1), dt), -1, 1);
     out.roll = this.head.roll.filter((m.roll - c.roll) * flip * s.rollGain, dt);
 
-    // Eyes: open at rest, shut at eyeCloseAt, a little wider than rest on eyeWide.
+    // Eyes, each on its own so a wink closes one. The mirror shows the image-left
+    // eye (the performer's right) on the viewer's right.
     const downDeg = Math.max(0, -radToDeg(m.pitch - c.pitch) - LOOK_DOWN_FREE_DEG);
     const lift = Math.min(LOOK_DOWN_LIFT_MAX, downDeg * LOOK_DOWN_LIFT_PER_DEG);
-    const openAt = c.blink + EYE_OPEN_MARGIN + lift;
-    const closeAt = Math.min(0.95, Math.max(s.eyeCloseAt + lift, openAt + 0.12));
-    const shut = smoothstep(m.blink, openAt, closeAt);
-    const wide = smoothstep(m.wide, 0.15, 0.6) * 0.15;
-    out.eyeOpen = clamp(this.features.eye.filter(1 - shut + wide, dt), 0, 1.15);
+    const f = this.features;
+    const eyeL = clamp(f.eyeL.filter(this.eye('L', m.blinkL, m.eyeWideL, c.blinkL, lift), dt), 0, 1.15);
+    const eyeR = clamp(f.eyeR.filter(this.eye('R', m.blinkR, m.eyeWideR, c.blinkR, lift), dt), 0, 1.15);
+    out.eyeOpenL = s.mirror ? eyeR : eyeL;
+    out.eyeOpenR = s.mirror ? eyeL : eyeR;
+    out.eyeOpen = (eyeL + eyeR) / 2;
 
     const jaw = Math.max(0, m.jaw - c.jaw) * s.mouthGain;
-    out.mouthOpen = clamp(this.features.mouth.filter(smoothstep(jaw, 0.03, 0.38), dt), 0, 1);
-    out.smile = clamp(this.features.smile.filter(smoothstep(m.smile, 0.15, 0.6), dt), 0, 1);
+    out.mouthOpen = clamp(f.mouth.filter(smoothstep(jaw, 0.03, 0.38), dt), 0, 1);
+    const form = m.mouthForm - c.mouthForm;
+    const wide = m.mouthWide - c.mouthWide + SMILE_WIDENS * Math.max(0, form);
+    out.mouthWide = mouthShape(f.mouthWide, wide, MOUTH_DEAD_ZONE, MOUTH_WIDE_GAIN, dt);
+    out.mouthForm = mouthShape(f.mouthForm, form, MOUTH_FORM_DEAD_ZONE, MOUTH_FORM_GAIN, dt);
+    out.mouthShiftX = mouthShape(f.mouthShiftX, (m.mouthShiftX - c.mouthShiftX) * flip, MOUTH_DEAD_ZONE, MOUTH_SHIFT_GAIN, dt);
+    out.smile = Math.max(0, out.mouthForm);
     out.browRaise = clamp(this.features.brow.filter((m.brow - c.brow) * BROW_GAIN, dt), -1, 1);
 
     const gazeGain = GAZE_GAIN * s.gazeGain;
     out.gazeX = clamp(this.features.gazeX.filter((m.gazeX - c.gazeX) * flip * gazeGain, dt), -1, 1);
     out.gazeY = clamp(this.features.gazeY.filter((m.gazeY - c.gazeY) * gazeGain, dt), -1, 1);
+  }
+
+  /**
+   * One eye's openness before smoothing (1 at rest, 0 shut, up to 1.15 wide), from
+   * its blink score: open up to a little above `rest`, shut at eyeCloseAt, both
+   * raised by `lift` while looking down.
+   */
+  private eye(side: 'L' | 'R', blink: number, wide: number, rest: number, lift: number): number {
+    const openAt = rest + EYE_OPEN_MARGIN + lift;
+    const closeAt = Math.min(0.95, Math.max(this.settings.eyeCloseAt + lift, openAt + 0.12));
+    const open = 1 - clamp((blink - openAt) / (closeAt - openAt), 0, 1);
+    const shut = this.eyeShut[side] ? open < EYE_OPEN_ABOVE : open <= EYE_SHUT_BELOW;
+    this.eyeShut[side] = shut;
+    if (shut) return 0;
+    return 1 - EYE_LID_TRAVEL * smoothstep(1 - open, 0, 1 - EYE_SHUT_BELOW) + smoothstep(wide, 0.15, 0.6) * EYE_WIDE_GAIN;
   }
 
   /**
@@ -274,10 +348,14 @@ export class FaceSolver {
     tune(this.head.pitch, 2.5, 0.5, 4);
     tune(this.head.roll, 2.5, 0.5, 12);
     const f = this.features;
-    tune(f.eye, 14, 4, 3);
+    tune(f.eyeL, 14, 4, 3);
+    tune(f.eyeR, 14, 4, 3);
+    // Mouth shapes change with every syllable: quicker than the head.
     tune(f.mouth, 8, 2, 3);
+    tune(f.mouthWide, 8, 2, 3);
+    tune(f.mouthShiftX, 5, 1.5, 2);
     // Brows and smile pick up crosstalk from blinks and talking: hold them steadier.
-    tune(f.smile, 3, 0.8, 1);
+    tune(f.mouthForm, 4, 1.2, 1.5);
     tune(f.brow, 3, 0.8, 1);
     tune(f.gazeX, 3, 0.8, 2);
     tune(f.gazeY, 3, 0.8, 2);
@@ -285,7 +363,18 @@ export class FaceSolver {
 
   private resetFilters(): void {
     for (const f of [...Object.values(this.head), ...Object.values(this.features)]) f.reset();
+    this.eyeShut.L = this.eyeShut.R = false;
   }
+}
+
+function limitRest(c: Calibration): void {
+  for (const [key, min, max] of REST_LIMITS) c[key] = clamp(c[key], min, max);
+}
+
+/** A rest-relative mouth score as -1..1: dead zone, gain, a soft end, then smoothing. */
+function mouthShape(filter: OneEuroFilter, x: number, deadZone: number, gain: number, dt: number): number {
+  const past = Math.sign(x) * Math.max(0, Math.abs(x) - deadZone);
+  return clamp(filter.filter(softLimit(past * gain, 1), dt), -1, 1);
 }
 
 /** Reads head angles and facial features from one raw frame. */
@@ -293,14 +382,19 @@ export function measureFace(raw: RawFace): FaceMeasure {
   const b = raw.blendshapes;
   const v = (name: string) => b[name] ?? 0;
   const pose = raw.matrix ? poseFromMatrix(raw.matrix) : poseFromLandmarks(raw.landmarks);
+  const smile = (v('mouthSmileLeft') + v('mouthSmileRight')) / 2;
+  // Blendshape Left/Right are the performer's own sides; their left is image right.
   return {
     ...pose,
-    blink: (v('eyeBlinkLeft') + v('eyeBlinkRight')) / 2,
-    wide: (v('eyeWideLeft') + v('eyeWideRight')) / 2,
+    blinkL: v('eyeBlinkRight'),
+    blinkR: v('eyeBlinkLeft'),
+    eyeWideL: v('eyeWideRight'),
+    eyeWideR: v('eyeWideLeft'),
     jaw: v('jawOpen'),
-    smile: (v('mouthSmileLeft') + v('mouthSmileRight')) / 2,
+    mouthWide: (v('mouthStretchLeft') + v('mouthStretchRight')) / 2 - v('mouthPucker') - FUNNEL_ROUNDS * v('mouthFunnel'),
+    mouthForm: smile - (v('mouthFrownLeft') + v('mouthFrownRight')) / 2,
+    mouthShiftX: v('mouthLeft') - v('mouthRight'),
     brow: v('browInnerUp') * 0.5 + (v('browOuterUpLeft') + v('browOuterUpRight')) * 0.25 - (v('browDownLeft') + v('browDownRight')) * 0.5,
-    // Blendshape Left/Right are the performer's own sides; their left is image right.
     gazeX: (v('eyeLookOutLeft') + v('eyeLookInRight') - v('eyeLookInLeft') - v('eyeLookOutRight')) / 2,
     gazeY: (v('eyeLookUpLeft') + v('eyeLookUpRight') - v('eyeLookDownLeft') - v('eyeLookDownRight')) / 2,
   };

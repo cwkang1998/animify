@@ -1,12 +1,12 @@
-import type { DeformableLayer, VertexDeformContext, VertexOffset } from '../deformableMesh';
+import type { DeformableLayer, VertexOffset } from '../deformableMesh';
 import type { DeformerSpec, MaskSpec } from './schema';
 import { CompiledLinear, type SignalTable } from './signals';
 
 export interface CompiledDeformer {
   /** Evaluate per-frame scalars. */
   prepare(time: number): void;
-  /** Add this deformer's displacement for one vertex. */
-  apply(ctx: VertexDeformContext, out: VertexOffset): void;
+  /** Add this deformer's displacement for vertex `index`, in the layer's rest space. */
+  apply(index: number, out: VertexOffset): void;
 }
 
 function clamp01(v: number): number {
@@ -65,17 +65,19 @@ export function bakeMask(layer: DeformableLayer, spec: MaskSpec | undefined): Fl
   return baked;
 }
 
+/** `rename` maps the signal names the deformer reads, as for CompiledLinear. */
 export function compileDeformer(
   spec: DeformerSpec,
   layer: DeformableLayer,
-  signals: SignalTable
+  signals: SignalTable,
+  rename?: (name: string) => string
 ): CompiledDeformer {
   switch (spec.type) {
     case 'field': {
       const mask = bakeMask(layer, spec.mask);
-      const lx = new CompiledLinear(signals, spec.x);
-      const ly = new CompiledLinear(signals, spec.y);
-      const lz = new CompiledLinear(signals, spec.z);
+      const lx = new CompiledLinear(signals, spec.x, rename);
+      const ly = new CompiledLinear(signals, spec.y, rename);
+      const lz = new CompiledLinear(signals, spec.z, rename);
       const unit = spec.scale === 'width' ? layer.width : spec.scale === 'height' ? layer.height : 1;
       let x = 0;
       let y = 0;
@@ -86,8 +88,8 @@ export function compileDeformer(
           y = ly.eval() * unit;
           z = lz.eval() * unit;
         },
-        apply(ctx, out) {
-          const m = mask[ctx.index];
+        apply(index, out) {
+          const m = mask[index];
           out.dx += m * x;
           out.dy += m * y;
           out.dz += m * z;
@@ -112,43 +114,11 @@ export function compileDeformer(
           timePhase = time * spec.speed;
           strength = amp + signals.values[gustSlot] * gustAmp;
         },
-        apply(ctx, out) {
-          const d = Math.sin(timePhase + spatial[ctx.index]) * strength * mask[ctx.index];
+        apply(index, out) {
+          const d = Math.sin(timePhase + spatial[index]) * strength * mask[index];
           if (axis === 'x') out.dx += d;
           else if (axis === 'y') out.dy += d;
           else out.dz += d;
-        },
-      };
-    }
-
-    case 'hinge': {
-      const bendMask = bakeMask(layer, spec.bendMask);
-      const lAngle = new CompiledLinear(signals, spec.angle);
-      const lBend = new CompiledLinear(signals, spec.bend);
-      // Joint position relative to the layer pivot; (0, 0) means "bend about the pivot".
-      const jointX = spec.bendPivot ? (spec.bendPivot[0] - 0.5) * layer.width - layer.pivotLocalX : 0;
-      const jointY = spec.bendPivot ? (0.5 - spec.bendPivot[1]) * layer.height - layer.pivotLocalY : 0;
-      let angleCos = 1;
-      let angleSin = 0;
-      let bend = 0;
-      return {
-        prepare() {
-          const angle = lAngle.eval();
-          angleCos = Math.cos(angle);
-          angleSin = Math.sin(angle);
-          bend = lBend.eval();
-        },
-        apply(ctx, out) {
-          // Bend about the joint first, then swing the whole limb about the pivot.
-          const b = bend * bendMask[ctx.index];
-          const bc = Math.cos(b);
-          const bs = Math.sin(b);
-          const rx = ctx.px - jointX;
-          const ry = ctx.py - jointY;
-          const x = jointX + rx * bc - ry * bs;
-          const y = jointY + rx * bs + ry * bc;
-          out.dx += x * angleCos - y * angleSin - ctx.px;
-          out.dy += x * angleSin + y * angleCos - ctx.py;
         },
       };
     }
