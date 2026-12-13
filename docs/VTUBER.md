@@ -38,9 +38,12 @@ in one terminal and `npm run app:dev` in another.
    your chair she follows. To set it at once, look at the camera with a relaxed
    face and press Calibrate (or `C`); untick *Auto* to keep it fixed. The learned
    face and every setting are saved.
-3. **Expressions** on keys `1`–`9` (above the tabs, in both modes). Your face still
-   drives the head, eyes, brows and mouth on top of the expression.
-4. **Talk** (or `T`, in both modes) toggles talking: her mouth moves in syllables and phrases,
+3. **Expressions** on keys `1`–`9` (in every mode). Your face still drives the
+   head, each eye (winks too), brows and mouth on top of the expression. The
+   mouth follows its shape, not only how far it opens: width and pucker, smile
+   and frown at the corners, and a sideways shift.
+4. **Talk** (or `T`, in every mode) toggles talking: her mouth moves through
+   vowel shapes (A I U E O) in syllables and phrases,
    also in OBS, for streaming without a camera or with your mouth out of view.
    While the camera sees your face, your own mouth wins. The toggle shows only
    for characters whose rig can talk, and it starts off each session.

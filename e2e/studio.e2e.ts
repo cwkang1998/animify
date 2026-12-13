@@ -7,6 +7,8 @@ import {
   face,
   faceOf,
   headOf,
+  meanDiff,
+  mouthOf,
   offsetOf,
   pixelAt,
   sampleSignal,
@@ -105,6 +107,34 @@ test('a tracked face turns her head, and lets go when it leaves', async ({ animi
   await expect.poll(async () => Math.abs(await signal(page, 'head.yaw'))).toBeLessThan(0.15);
 });
 
+test("a tracked face winks one eye and shapes her mouth, not just opens it", async ({ animify: { page } }) => {
+  await setFace(page, face({ eyeOpenL: 0, eyeOpenR: 1, eyeOpen: 0.5 }));
+  await expect.poll(() => signal(page, 'eye.openL'), { message: 'winked eye shuts' }).toBeLessThan(0.1);
+  expect(await signal(page, 'eye.openR'), 'other eye stays open').toBeGreaterThan(0.8);
+
+  const mouth = mouthOf(await canvasBox(page));
+  const shape = async (f: Parameters<typeof face>[0]) => {
+    await setFace(page, face({ mouthOpen: 0.6, ...f }));
+    await expect.poll(() => signal(page, 'mouth.wide'), { message: `mouth.wide follows ${f.mouthWide}` }).toBeCloseTo(f.mouthWide ?? 0, 1);
+    return shoot(page, mouth);
+  };
+  const wide = await shape({ mouthWide: 1 });
+  const wideAgain = await shoot(page, mouth);
+  const pucker = await shape({ mouthWide: -1 });
+  test.info().annotations.push({
+    type: 'mouth crop diff',
+    description: `wide vs pucker ${meanDiff(wide, pucker).toFixed(2)}, wide vs itself later ${meanDiff(wide, wideAgain).toFixed(2)}`,
+  });
+  expect(meanDiff(wide, pucker), 'pucker and wide look different').toBeGreaterThan(3 * meanDiff(wide, wideAgain) + 1);
+
+  await setFace(page, face({ mouthForm: 1 }));
+  await expect.poll(() => signal(page, 'mouth.smile'), { message: 'corners rise with a smile' }).toBeGreaterThan(0.5);
+  await setFace(page, face({ mouthForm: -1 }));
+  await expect.poll(() => signal(page, 'mouth.smile'), { message: 'corners drop with a frown' }).toBeLessThan(-0.5);
+  await setFace(page, face({ mouthShiftX: 1 }));
+  await expect.poll(() => signal(page, 'mouth.shiftX'), { message: 'mouth shifts toward screen right' }).toBeGreaterThan(0.5);
+});
+
 test('her head follows a 30 Hz face without stutter', async ({ animify: { page } }) => {
   await setFace(page, face({ yaw: 0 }));
   await expect.poll(() => signal(page, 'face.weight')).toBeGreaterThan(0.99);
@@ -113,7 +143,10 @@ test('her head follows a 30 Hz face without stutter', async ({ animify: { page }
   const yaw = await page.evaluate(() => {
     const stage = window.animifyDebug!.stage;
     const { promise, resolve } = Promise.withResolvers<number[]>();
-    const base = { weight: 1, pitch: 0, roll: 0, eyeOpen: 1, mouthOpen: 0, smile: 0, browRaise: 0, gazeX: 0, gazeY: 0 };
+    const base = {
+      weight: 1, pitch: 0, roll: 0, eyeOpen: 1, eyeOpenL: 1, eyeOpenR: 1, mouthOpen: 0,
+      mouthWide: 0, mouthForm: 0, mouthShiftX: 0, smile: 0, browRaise: 0, gazeX: 0, gazeY: 0,
+    };
     const start = performance.now();
     const feed = setInterval(() => {
       const t = (performance.now() - start) / 1000;

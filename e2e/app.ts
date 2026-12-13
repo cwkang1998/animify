@@ -18,7 +18,12 @@ export interface Face {
   pitch: number;
   roll: number;
   eyeOpen: number;
+  eyeOpenL: number;
+  eyeOpenR: number;
   mouthOpen: number;
+  mouthWide: number;
+  mouthForm: number;
+  mouthShiftX: number;
   smile: number;
   browRaise: number;
   gazeX: number;
@@ -31,7 +36,12 @@ export const NEUTRAL_FACE: Face = {
   pitch: 0,
   roll: 0,
   eyeOpen: 1,
+  eyeOpenL: 1,
+  eyeOpenR: 1,
   mouthOpen: 0,
+  mouthWide: 0,
+  mouthForm: 0,
+  mouthShiftX: 0,
   smile: 0,
   browRaise: 0,
   gazeX: 0,
@@ -179,6 +189,8 @@ function bustPart(canvas: Box, width: number, y0: number, y1: number): Box {
 export const headOf = (canvas: Box): Box => bustPart(canvas, 0.5, 0.12, 0.5);
 /** Eyes to chin in the bust shot. */
 export const faceOf = (canvas: Box): Box => bustPart(canvas, 0.21, 0.3, 0.48);
+/** Her mouth in the bust shot. */
+export const mouthOf = (canvas: Box): Box => bustPart(canvas, 0.12, 0.39, 0.47);
 
 export async function shoot(page: Page, clip?: Box, omitBackground = false): Promise<PNG> {
   return PNG.sync.read(await page.screenshot({ clip, scale: 'css', omitBackground, animations: 'allow' }));
