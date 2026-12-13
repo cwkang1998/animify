@@ -2,9 +2,10 @@
  * Fills a character's `skeleton` from its layers (see src/rig/autorig.ts) and
  * makes the manifest version 3. Prints the skeleton; --write saves the manifest;
  * --preview draws the bones over the layers at rest into a PNG to check them
- * against the art.
+ * against the art. --write refuses to replace an existing skeleton, which may
+ * have been fixed by hand, unless --force is given too.
  *
- *     node scripts/autorig.ts public/characters/koharu/character.json [--write] [--preview out.png]
+ *     node scripts/autorig.ts public/characters/koharu/character.json [--write [--force]] [--preview out.png]
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -73,7 +74,7 @@ function main(): void {
   const file = args.find((a) => !a.startsWith('--'));
   const previewAt = args.indexOf('--preview');
   if (!file) {
-    console.error('usage: node scripts/autorig.ts <character.json> [--write] [--preview out.png]');
+    console.error('usage: node scripts/autorig.ts <character.json> [--write [--force]] [--preview out.png]');
     process.exit(2);
   }
   const manifest = JSON.parse(fs.readFileSync(file, 'utf8')) as CharacterManifest & Record<string, unknown>;
@@ -92,8 +93,11 @@ function main(): void {
   }
   if (previewAt >= 0) preview(manifest, dir, skeleton, args[previewAt + 1]);
   if (args.includes('--write')) {
-    // Version 2's headPivot is the head bone's joint now.
-    const { headPivot: _, skeleton: __, layers, rig, ...rest } = manifest;
+    if ((manifest.skeleton?.length ?? 0) > 0 && !args.includes('--force')) {
+      console.error(`${file} already has a skeleton; pass --force to replace it.`);
+      process.exit(1);
+    }
+    const { skeleton: _, layers, rig, ...rest } = manifest;
     const out = { ...rest, version: 3, skeleton: [], layers, ...(rig ? { rig } : {}) };
     // One bone per line, and points and boxes on one line each, so the file reads as a list of parts.
     const oneLine = (v: unknown): string => JSON.stringify(v, null, 1).replace(/\n\s*/g, ' ').replace(/\[ /g, '[').replace(/ \]/g, ']');
