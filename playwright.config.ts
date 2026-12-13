@@ -1,6 +1,6 @@
 import { defineConfig } from '@playwright/test';
 
-// End-to-end tests drive the built desktop app (npm run test:e2e builds first).
+// End-to-end tests drive the built desktop app (pnpm test:e2e builds first).
 export default defineConfig({
   testDir: 'e2e',
   testMatch: '*.e2e.ts',

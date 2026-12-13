@@ -710,7 +710,7 @@ def read_package(package: Package) -> Tuple[Dict, Dict[str, bytes]]:
         fail(package.problems + [
             f"{MANIFEST} is format version {version:g}; this Animify reads version {FORMAT_VERSION}, which rigs"
             " the layers to a skeleton. Re-import the character from its layers (the PSD or PNG folder) with"
-            " `npm run import -- ART --id ID`"])
+            " `pnpm run import ART --id ID`"])
     problems = package.problems + schema_problems(manifest)
     if problems:
         fail(problems)

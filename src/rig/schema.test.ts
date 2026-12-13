@@ -28,7 +28,7 @@ describe('committed JSON Schemas', () => {
     fresh = generateSchemas();
   }, 60_000);
 
-  it.each(SCHEMAS.map(({ file }) => file))('%s matches src/rig/schema.ts (run `npm run schema`)', (file) => {
+  it.each(SCHEMAS.map(({ file }) => file))('%s matches src/rig/schema.ts (run `pnpm schema`)', (file) => {
     expect(readJson(file)).toEqual(fresh.get(file));
   });
 });

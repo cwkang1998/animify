@@ -36,7 +36,7 @@ export function setupStudio({ stage, settings, persist, link, sendState, params,
   const describeLink: Record<LinkStatus, string> = {
     connected: 'Live link ready. Browser Sources update as you move.',
     connecting: 'Connecting the live link…',
-    'local-only': 'No live link here: run the desktop app (npm run app) or the dev server (npm run dev) for OBS.',
+    'local-only': 'No live link here: run the desktop app (pnpm app) or the dev server (pnpm dev) for OBS.',
   };
   link.onStatus = (s) => (linkStatus.textContent = describeLink[s]);
 

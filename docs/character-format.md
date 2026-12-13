@@ -14,7 +14,7 @@ no conversion to install. Its types are defined in
 `RigTemplate`); the JSON Schemas
 [`public/schemas/character.schema.json`](../public/schemas/character.schema.json)
 and [`rig-template.schema.json`](../public/schemas/rig-template.schema.json)
-are generated from them (`npm run schema`) and give every field's type.
+are generated from them (`pnpm schema`) and give every field's type.
 
 ## Package layout
 
@@ -40,9 +40,9 @@ mia.zip
 Other files are ignored. Install a package with:
 
 ```bash
-npm run import -- path/to/mia.zip            # installs public/characters/mia/
-npm run import -- path/to/mia --id mia_2     # a folder, under another id
-npm run import -- path/to/mia.zip --force    # replace an installed mia
+pnpm run import path/to/mia.zip            # installs public/characters/mia/
+pnpm run import path/to/mia --id mia_2     # a folder, under another id
+pnpm run import path/to/mia.zip --force    # replace an installed mia
 ```
 
 The id defaults to the package's file or folder name without its extension. It
@@ -220,7 +220,7 @@ character itself, live:
 - **Save** writes `public/characters/<id>/character.json` when the desktop app
   runs from source, formatted like the autorig writes it (one bone per line); a
   browser downloads the file instead. Only a version 3 manifest with a skeleton
-  is written. The open app keeps the edited character; `npm run app`, which
+  is written. The open app keeps the edited character; `pnpm app`, which
   builds first, starts with the saved one.
 
 ## Skinning
@@ -362,7 +362,7 @@ move differently per side have a role per side (`arm_left`, `arm_right`).
 | `front_bangs` | Fringe over the forehead | `head` | In front of the face, leads it when turning; sways on a spring. |
 | `hair_bow` | Ornament on the head | `head`, `bow` | Swings on its bone. |
 
-`npm run import -- --list-roles` prints the roles of a template.
+`pnpm run import --list-roles` prints the roles of a template.
 
 ### Pairs and shared boxes
 
@@ -578,11 +578,11 @@ layered drawing the model was built from, imports directly:
 
 1. Flatten each part to one pixel layer: merge groups, apply masks, clipping
    and effects, and save as an 8-bit RGB `.psd` (not `.psb`).
-2. Name each layer after a role (`npm run import -- --list-roles`), with a
+2. Name each layer after a role (`pnpm run import --list-roles`), with a
    side suffix for paired face parts (`iris_left`). A finer split works with
    a role plus a suffix: `front_bangs_2` moves as `front_bangs` and shares its
    box. Hidden layers with a role (alternate mouths) are kept.
-3. `npm run import -- model.psd --id mia`, then
+3. `pnpm run import model.psd --id mia`, then
    `node scripts/autorig.ts public/characters/mia/character.json --write --preview mia_bones.png`
    and check the bones.
 
@@ -607,7 +607,7 @@ Emit a package:
    art (a Spine or DragonBones skeleton maps directly: convert each bone's
    world position at setup pose to master pixels), or run `scripts/autorig.ts`.
 6. Write `character.json`, zip the folder, and install it with
-   `npm run import -- mia.zip`.
+   `pnpm run import mia.zip`.
 
 ### Worked example
 

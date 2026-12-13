@@ -12,20 +12,20 @@ the Studio's bust shot.
 Desktop app (recommended for streaming):
 
 ```bash
-npm install
-npm run app
+pnpm install
+pnpm app
 ```
 
 Browser only, with hot reload:
 
 ```bash
-npm run dev
+pnpm dev
 ```
 
 then open http://127.0.0.1:5173/ (add `?mode=studio` to land on the Studio tab).
 
-Desktop app against the dev server (hot reload inside the app): run `npm run dev`
-in one terminal and `npm run app:dev` in another.
+Desktop app against the dev server (hot reload inside the app): run `pnpm dev`
+in one terminal and `pnpm app:dev` in another.
 
 `?character=<id>` picks a character from `public/characters/`.
 
@@ -80,7 +80,7 @@ OBS places a new 1080 × 1080 source at the top left of a 1920 × 1080 canvas: d
 it into place or use *Transform → Fit to screen*. The first time you open OBS from
 Finder, macOS asks you to confirm opening an app downloaded from the internet.
 
-**Checking the OBS setup.** `npm run verify:obs` builds the app, starts it and a
+**Checking the OBS setup.** `pnpm verify:obs` builds the app, starts it and a
 real OBS, adds a Browser Source on the output address, plays a face over the relay
 and checks what OBS captures: the character is drawn, the transparent background
 stays transparent, she follows the face, and `bg=green` is exact chroma green.

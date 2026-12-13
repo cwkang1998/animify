@@ -663,9 +663,9 @@ function readJson(rel) {
 }
 
 async function build() {
-  const child = launch('npm', ['run', 'build'], { log: path.join(OUT, 'build.log') });
+  const child = launch('pnpm', ['build'], { log: path.join(OUT, 'build.log') });
   const { code } = await child.exited;
-  require_('build: npm run build', code === 0, code === 0 ? 'typecheck and vite build passed' : `exit ${code}, see qa_output/obs/build.log`);
+  require_('build: pnpm build', code === 0, code === 0 ? 'typecheck and vite build passed' : `exit ${code}, see qa_output/obs/build.log`);
 }
 
 /** macOS camera permission for apps started from this terminal, asked of Electron itself. */
@@ -695,7 +695,7 @@ async function studioChecks() {
   const env = { ...process.env };
   for (const k of ['ANIMIFY_DEV_URL', 'ANIMIFY_PORT', 'ANIMIFY_CHARACTER', 'ANIMIFY_HIDDEN']) delete env[k];
   if (hidden) env.ANIMIFY_HIDDEN = '1';
-  // `npx electron .` without the npx wrapper, so the app's own process gets the signals.
+  // `pnpm exec electron .` without the pnpm wrapper, so the app's own process gets the signals.
   ctx.electron = launch(electronPath, ['.', `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${profile}`], {
     env,
     log: path.join(OUT, 'electron.log'),

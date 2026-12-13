@@ -2,7 +2,7 @@
  * Writes the JSON Schemas in public/schemas/ from the types in src/rig/schema.ts,
  * which stay the single source of truth.
  *
- *     npm run schema
+ *     pnpm schema
  */
 import fs from 'node:fs';
 import path from 'node:path';

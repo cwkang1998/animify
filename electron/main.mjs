@@ -10,7 +10,7 @@ import { startServer } from './server.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.resolve(here, '..', 'dist');
 const PREFERRED_PORT = Number(process.env.ANIMIFY_PORT) || 7420;
-/** Set by `npm run app:dev` to load the app from the Vite dev server (hot reload). */
+/** Set by `pnpm app:dev` to load the app from the Vite dev server (hot reload). */
 const DEV_URL = process.env.ANIMIFY_DEV_URL || '';
 const CHARACTER = process.env.ANIMIFY_CHARACTER || '';
 /** For automated checks: never show a window or ask for the camera. */
@@ -164,7 +164,7 @@ async function main() {
     permission === 'media' ? isOwnUrl(origin) : false
   );
   if (!DEV_URL && !existsSync(path.join(DIST, 'index.html'))) {
-    dialog.showErrorBox('Animify', 'The app has not been built yet. Run "npm run app" (it builds first).');
+    dialog.showErrorBox('Animify', 'The app has not been built yet. Run "pnpm app" (it builds first).');
     app.quit();
     return;
   }

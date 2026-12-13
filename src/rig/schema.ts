@@ -6,7 +6,7 @@
  * template (public/rig_templates/<name>.json) says how each role binds to the
  * bones and how the bones move. Nothing in the runtime refers to a layer or role
  * by name. The character format is specified in docs/character-format.md;
- * `npm run schema` generates the JSON Schemas in public/schemas/ from these types.
+ * `pnpm schema` generates the JSON Schemas in public/schemas/ from these types.
  */
 
 /**
