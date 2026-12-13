@@ -49,7 +49,7 @@ const TEMPLATE: RigTemplate = {
     openParam: 'eyeOpen',
     happyParam: 'happyEyes',
     gaze: { x: {}, y: {}, limit: [0.1, 0.1] },
-    blink: { interval: [2, 4], first: 2, duration: 0.2, doubleChance: 0 },
+    blink: { interval: 3, spread: 0.3, first: 2, close: 0.07, open: 0.14, doubleChance: 0 },
   },
   bones: {},
   physics: {},

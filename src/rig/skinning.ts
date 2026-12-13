@@ -46,8 +46,8 @@ function boneDistance(sk: Skeleton, b: number, x: number, y: number): number {
 /**
  * Binds a layer's vertices to `candidates` (bone indices): automatic weights from
  * the distance to each bone (the nearest takes 1, the others fade out over a band
- * about the joints), then `explicit` weights by bone name replace a bone's
- * automatic weight at the vertices they list; at most MAX_INFLUENCES are kept,
+ * about the joints). A vertex that `explicit` weights (by bone name) list takes
+ * only those, its automatic weights dropped. At most MAX_INFLUENCES are kept,
  * normalised.
  */
 export function buildSkin(
@@ -105,9 +105,15 @@ export function buildSkin(
       const band = Math.max(minBand, BAND_FRACTION * shorter);
       w[k] = 1 - THREE.MathUtils.smoothstep(dist[k] - dist[nearest], 0, band);
     }
+    let pinned = false;
     for (const o of overrides) {
       const value = o.byVertex.get(i);
-      if (value !== undefined) w[all.indexOf(o.bone)] = value;
+      if (value === undefined) continue;
+      if (!pinned) {
+        pinned = true;
+        w.fill(0);
+      }
+      w[all.indexOf(o.bone)] = value;
     }
     order.sort((a, b) => w[b] - w[a]);
     let sum = 0;

@@ -1,4 +1,4 @@
-import { BonePhysics } from './bonePhysics';
+import { BonePhysics, checkPhysicsPreset } from './bonePhysics';
 import { HeadTurn, headSurfaceDepth } from './headTurn';
 import type { BoneChannels, BoneSpec, PhysicsPreset } from './schema';
 import { CompiledLinear, type SignalTable } from './signals';
@@ -106,7 +106,8 @@ export class Skeleton {
     let root = -1;
     specs.forEach((spec, i) => {
       if (this.byName.has(spec.name)) throw new Error(`Skeleton: two bones are named "${spec.name}"`);
-      this.byName.set(spec.name, i);
+      // The parent is looked up before the bone is named, so a bone cannot be its own parent (and
+      // the first bone, having no bone before it to hang from, is the root).
       if (spec.parent === undefined) {
         if (root >= 0) throw new Error(`Skeleton: "${spec.name}" and "${specs[root].name}" both have no parent`);
         root = i;
@@ -116,6 +117,7 @@ export class Skeleton {
         if (p === undefined) throw new Error(`Skeleton: "${spec.name}" has parent "${spec.parent}", which is not listed before it`);
         this.parent[i] = p;
       }
+      this.byName.set(spec.name, i);
       const [x, y] = toGroup(spec.at);
       const [tx, ty] = spec.tip ? toGroup(spec.tip) : [x, y];
       this.restX[i] = x;
@@ -126,6 +128,7 @@ export class Skeleton {
       this.physicsName.push(spec.physics ?? null);
       if (spec.physics !== undefined) {
         if (!presets[spec.physics]) throw new Error(`Bone "${spec.name}": no physics preset "${spec.physics}" in the template`);
+        checkPhysicsPreset(spec.physics, presets[spec.physics]);
         if (!(this.length[i] > 0)) throw new Error(`Bone "${spec.name}": a physics bone needs a tip away from its joint`);
       }
       const ch = channels[spec.name];

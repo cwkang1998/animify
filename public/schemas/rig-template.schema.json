@@ -44,6 +44,11 @@
         },
         "rollLimit": {
           "type": "number"
+        },
+        "follow": {
+          "type": "number",
+          "description": "How quickly the head follows its own yaw, pitch and roll (a tracked face's it takes at once): the angular frequency of a critically damped spring, rad/s. Half of a sudden turn is done after 1.68 / follow seconds. Default: at once.",
+          "exclusiveMinimum": 0
         }
       },
       "required": [
@@ -64,58 +69,10 @@
           "type": "string"
         },
         "gaze": {
-          "type": "object",
-          "properties": {
-            "x": {
-              "$ref": "#/definitions/Linear"
-            },
-            "y": {
-              "$ref": "#/definitions/Linear"
-            },
-            "limit": {
-              "type": "array",
-              "items": {
-                "type": "number"
-              },
-              "minItems": 2,
-              "maxItems": 2
-            }
-          },
-          "required": [
-            "x",
-            "y",
-            "limit"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/GazeSpec"
         },
         "blink": {
-          "type": "object",
-          "properties": {
-            "interval": {
-              "type": "array",
-              "items": {
-                "type": "number"
-              },
-              "minItems": 2,
-              "maxItems": 2
-            },
-            "first": {
-              "type": "number"
-            },
-            "duration": {
-              "type": "number"
-            },
-            "doubleChance": {
-              "type": "number"
-            }
-          },
-          "required": [
-            "interval",
-            "first",
-            "duration",
-            "doubleChance"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/BlinkSpec"
         }
       },
       "required": [
@@ -265,6 +222,134 @@
         "strengths"
       ],
       "additionalProperties": false
+    },
+    "GazeSpec": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "$ref": "#/definitions/Linear"
+        },
+        "y": {
+          "$ref": "#/definitions/Linear"
+        },
+        "limit": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "lead": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Gaze per unit of `head.yaw` / `head.pitch` the head still has to turn while it follows its own turn (`head.follow`): the eyes get there first and come back toward the middle as the head arrives. Default [0, 0]."
+        },
+        "saccade": {
+          "$ref": "#/definitions/SaccadeSpec",
+          "description": "Idle saccades. The eyes move between fixations by their weight 1 - `face.weight` (`idle.weight`)."
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "limit"
+      ],
+      "additionalProperties": false,
+      "description": "Where the eyes look inside the head (the iris offset in its clip mask), each a weighted sum of signals clamped to +-`limit`. A tracked face's gaze adds its own by its weight. The rig publishes the result as `gaze.x`, `gaze.y`."
+    },
+    "SaccadeSpec": {
+      "type": "object",
+      "properties": {
+        "fixation": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Seconds each fixation lasts, [shortest, longest]. Short ones are likelier: the time past the shortest is exponential, cut at the longest."
+        },
+        "amplitude": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "How far each jump goes, [min, max], as a share of the gaze `limit`. The eyes wander at most the max from where `x` and `y` point them."
+        }
+      },
+      "required": [
+        "fixation",
+        "amplitude"
+      ],
+      "additionalProperties": false,
+      "description": "Idle eye movement: the eyes rest on a point for a while (a fixation), then jump to the next (a saccade) in a few hundredths of a second."
+    },
+    "BlinkSpec": {
+      "type": "object",
+      "properties": {
+        "interval": {
+          "type": "number",
+          "description": "Mean seconds between blinks at rest.",
+          "exclusiveMinimum": 0
+        },
+        "talkInterval": {
+          "type": "number",
+          "description": "Mean seconds between blinks while talking. Default: `interval`.",
+          "exclusiveMinimum": 0
+        },
+        "spread": {
+          "type": "number",
+          "description": "How much the intervals vary: the sigma of their log-normal distribution (0 = every interval the mean, 0.6 = most between half and twice the median).",
+          "minimum": 0
+        },
+        "first": {
+          "type": "number",
+          "description": "Seconds before the first blink."
+        },
+        "close": {
+          "type": "number",
+          "description": "Seconds the lids take to close.",
+          "exclusiveMinimum": 0
+        },
+        "hold": {
+          "type": "number",
+          "description": "Seconds the eyes stay shut. Default 0.",
+          "minimum": 0
+        },
+        "open": {
+          "type": "number",
+          "description": "Seconds the lids take to open again, easing out.",
+          "exclusiveMinimum": 0
+        },
+        "doubleChance": {
+          "type": "number",
+          "description": "Chance that a blink is followed at once by a second.",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "turn": {
+          "type": "number",
+          "description": "A head turn larger than this, in `head.yaw` / `head.pitch` units, made faster than about a third of a second, fires a blink as it starts. Default: turns fire none.",
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "interval",
+        "spread",
+        "first",
+        "close",
+        "open",
+        "doubleChance"
+      ],
+      "additionalProperties": false,
+      "description": "The automatic blink, which shows while no tracked face drives the eyes. Blinks come at log-normal intervals (as measured spontaneous blinks do), more often while talking; each closes quickly, holds and opens about half as fast, easing out. A fast head turn larger than `turn` fires one as it starts."
     },
     "BoneChannels": {
       "type": "object",

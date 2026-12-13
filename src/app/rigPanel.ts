@@ -414,7 +414,7 @@ export function setupRigPanel(stage: Live2DStage, characterId: string) {
     value.tabIndex = -1;
     row.append(label, input, value);
     parent.append(row);
-    const digits = spec.max - spec.min < 0.2 ? 3 : 2;
+    const digits = spec.max - spec.min < 0.5 ? 3 : 2;
     const slider: Slider = { signal: spec.signal, row, input, value, digits, shown: NaN };
     input.addEventListener('input', () => pin(slider, Number(input.value)));
     value.addEventListener('click', () => release(slider));
@@ -463,12 +463,14 @@ export function setupRigPanel(stage: Live2DStage, characterId: string) {
         },
         {
           title: 'Eyes',
-          help: 'L and R as you see them. Gaze follows a look target: the pointer in Stage, here these two (they turn her head too).',
+          help: 'L and R as you see them. gaze moves the eyes alone; look is the pointer in Stage, which turns her head as well.',
           rows: [
             { signal: 'eye.openL', label: 'eye.openL', min: 0, max: 1.15 },
             { signal: 'eye.openR', label: 'eye.openR', min: 0, max: 1.15 },
-            { signal: 'pointer.x', label: 'look x', min: -1, max: 1, title: 'pointer.x: where she looks, -1 left .. 1 right' },
-            { signal: 'pointer.y', label: 'look y', min: -1, max: 1, title: 'pointer.y: where she looks, -1 down .. 1 up' },
+            { signal: 'gaze.x', label: 'gaze.x', min: -rig.eyes.gaze.limit[0], max: rig.eyes.gaze.limit[0], title: 'Iris offset, - left .. + right' },
+            { signal: 'gaze.y', label: 'gaze.y', min: -rig.eyes.gaze.limit[1], max: rig.eyes.gaze.limit[1], title: 'Iris offset, - down .. + up' },
+            { signal: 'pointer.x', label: 'look x', min: -1, max: 1, title: 'pointer.x: where she looks, head and eyes, -1 left .. 1 right' },
+            { signal: 'pointer.y', label: 'look y', min: -1, max: 1, title: 'pointer.y: where she looks, head and eyes, -1 down .. 1 up' },
           ],
         },
         {

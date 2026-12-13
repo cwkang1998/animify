@@ -231,14 +231,18 @@ describe('Koharu seams', () => {
   });
 });
 
-/** Steps the rig at `fps` for `seconds`, the face given by time, and records the back hair's tips. */
-function hairRun(fps: number, seconds: number, faceAt: (t: number) => Partial<FaceDrive>): Array<{ t: number; tips: Array<[number, number]>; head: [number, number] }> {
+/** Frame times for `seconds` at `fps`. */
+function frames(fps: number, seconds: number): number[] {
+  return Array.from({ length: Math.round(seconds * fps) }, () => 1 / fps);
+}
+
+/** Steps the rig through the frame times `dts`, the face given by time, and records the back hair's tips. */
+function hairRun(dts: number[], faceAt: (t: number) => Partial<FaceDrive>): Array<{ t: number; tips: Array<[number, number]>; head: [number, number] }> {
   const rig = makeRig();
-  const dt = 1 / fps;
   const out: Array<{ t: number; tips: Array<[number, number]>; head: [number, number] }> = [];
-  const frames = Math.round(seconds * fps);
-  for (let i = 1; i <= frames; i++) {
-    const t = i * dt;
+  let t = 0;
+  for (const dt of dts) {
+    t += dt;
     rig.step({ ...STILL, dt, face: face(faceAt(t)) });
     out.push({ t, tips: HAIR_CHAIN.map((b) => bone(rig, b).tip), head: bone(rig, 'hair.back.0').at });
   }
@@ -257,17 +261,35 @@ function sampleAt<T>(track: Array<{ t: number } & T>, t: number, get: (s: T) => 
 }
 
 describe('Koharu hair physics', () => {
-  it('follows a head-yaw step alike at 30, 60 and 144 fps', () => {
-    const step = (t: number): Partial<FaceDrive> => ({ yaw: t > 0.5 ? 1 : 0 });
-    const runs = [30, 60, 144].map((fps) => hairRun(fps, 3, step));
-    let worst = 0;
-    for (let t = 0.1; t <= 3; t += 0.01) {
-      const tips = runs.map((r) => sampleAt(r, t, (s) => s.tips[2]));
-      for (const p of tips) worst = Math.max(worst, Math.hypot(p[0] - tips[0][0], p[1] - tips[0][1]), Math.hypot(p[0] - tips[1][0], p[1] - tips[1][1]));
+  it('follows a fast head turn alike at 30, 60 (steady and jittered), 100, 144 and 240 fps', () => {
+    // A tenth-of-a-second turn, smooth so that every frame rate samples the same input.
+    const turn = (t: number): Partial<FaceDrive> => ({ yaw: THREE.MathUtils.smoothstep(t, 0.5, 0.6) });
+    let seed = 9;
+    const jittered = frames(60, 3).map((dt) => {
+      seed = (seed * 16807) % 2147483647;
+      return dt * (1 + (seed / 2147483647 - 0.5) * 0.002);
+    });
+    const reference = hairRun(frames(960, 3), turn);
+    const runs: Array<[string, number[]]> = [
+      ['30 fps', frames(30, 3)],
+      ['60 fps', frames(60, 3)],
+      ['60 fps +-0.1%', jittered],
+      ['100 fps', frames(100, 3)],
+      ['144 fps', frames(144, 3)],
+      ['240 fps', frames(240, 3)],
+    ];
+    for (const [name, dts] of runs) {
+      const run = hairRun(dts, turn);
+      let worst = 0;
+      for (let t = 0.1; t <= 2.9; t += 0.01) {
+        const p = sampleAt(run, t, (s) => s.tips[2]);
+        const q = sampleAt(reference, t, (s) => s.tips[2]);
+        worst = Math.max(worst, Math.hypot(p[0] - q[0], p[1] - q[1]));
+      }
+      expect(worst / HAIR_LENGTH, name).toBeLessThan(0.01);
     }
-    expect(worst / HAIR_LENGTH).toBeLessThan(0.03);
-    // ...and the step did swing it.
-    const moved = Math.max(...runs[1].map((s) => Math.abs(s.tips[2][0] - runs[1][0].tips[2][0])));
+    // ...and the turn did swing it.
+    const moved = Math.max(...reference.map((s) => Math.abs(s.tips[2][0] - reference[0].tips[2][0])));
     expect(moved).toBeGreaterThan(5);
   });
 
@@ -276,7 +298,7 @@ describe('Koharu hair physics', () => {
     const turn = 0.25;
     const stop = start + turn;
     const yawAt = (t: number): Partial<FaceDrive> => ({ yaw: THREE.MathUtils.smoothstep(t, start, stop) });
-    const run = hairRun(120, stop + 3, yawAt);
+    const run = hairRun(frames(120, stop + 3), yawAt);
     const finalTips = run[run.length - 1].tips;
     const peaks = HAIR_CHAIN.map((_, k) => {
       let best = run[0];
@@ -306,6 +328,196 @@ describe('Koharu hair physics', () => {
     const hair = downAngle(bone(rig, 'hair.back.2'));
     expect(headTilt).toBeGreaterThan(limit * 0.9);
     expect(hair).toBeLessThan(headTilt * 0.8);
+  });
+});
+
+/** A bone's turn on screen (counter-clockwise, radians) from how it is drawn. */
+function boneTurn(rig: CharacterRig, name: string): number {
+  const now = bone(rig, name);
+  const rest = MANIFEST.skeleton.find((b) => b.name === name)!;
+  // Master y grows down, so counter-clockwise on screen is clockwise here.
+  const a = Math.atan2(now.tip[1] - now.at[1], now.tip[0] - now.at[0]);
+  const r = Math.atan2(rest.tip![1] - rest.at[1], rest.tip![0] - rest.at[0]);
+  return -(a - r);
+}
+
+/** The first time `values` gets half way from its first value to its last. */
+function halfway(times: number[], values: number[]): number {
+  const from = values[0];
+  const to = values[values.length - 1];
+  const k = values.findIndex((v) => Math.abs(v - from) >= 0.5 * Math.abs(to - from));
+  return times[k];
+}
+
+describe('Koharu alive', () => {
+  it('moves her eyes to a new pointer first; the head follows, and the body and hair trail the head', () => {
+    const rig = makeRig();
+    for (let i = 0; i < 30; i++) rig.step(STILL);
+    const times: number[] = [];
+    const tracks: Record<'eyes' | 'head' | 'body' | 'hair', number[]> = { eyes: [], head: [], body: [], hair: [] };
+    // Sample 0 is before the pointer moves.
+    for (let i = 0; i <= 120; i++) {
+      if (i > 0) rig.step({ ...STILL, pointerX: 1 });
+      times.push(i / 60);
+      tracks.eyes.push(rig.readSignal('gaze.x'));
+      tracks.head.push(rig.readSignal('head.yaw'));
+      tracks.body.push(rig.readSignal('spring.bodyTurn'));
+      tracks.hair.push(bone(rig, 'hair.back.2').tip[0]);
+    }
+    const eyes = halfway(times, tracks.eyes);
+    const head = halfway(times, tracks.head);
+    const body = halfway(times, tracks.body);
+    const hair = halfway(times, tracks.hair);
+    // [Ruhland §3.3] the eyes start first; [research §9] head ~3 Hz, body ~1.5 Hz, and the hair on the head.
+    expect(eyes).toBeLessThanOrEqual(2 / 60 + 1e-9);
+    expect(head - eyes).toBeGreaterThan(0.05);
+    expect(head - eyes).toBeLessThan(0.15);
+    expect(body - head).toBeGreaterThan(0.1);
+    expect(hair - head).toBeGreaterThan(0.05);
+  });
+
+  it('blinks as she turns to a far pointer, not for a near one or a slow sweep', () => {
+    const blinked = (pointerAt: (t: number) => number): boolean => {
+      const rig = makeRig();
+      // Her first idle blink is due at 2.6 s; everything here happens before it.
+      for (let i = 1; i <= 120; i++) {
+        rig.step({ ...STILL, pointerX: pointerAt(i / 60) });
+        if (rig.readSignal('eye.blink') > 0) return true;
+      }
+      return false;
+    };
+    expect(blinked((t) => (t > 0.5 ? 1 : 0))).toBe(true);
+    expect(blinked((t) => (t > 0.5 ? 0.3 : 0))).toBe(false);
+    expect(blinked((t) => Math.min(1, t / 2))).toBe(false);
+  });
+
+  it('closes both lids in a blink, the closed lid flat rather than the happy arc', () => {
+    const rig = makeRig();
+    const happy = mesh(rig, 'eyelash_happy_left');
+    const middle = (): number => {
+      const v = masterVertices(rig, 'eyelash_happy_left');
+      const { segX, segY } = grid(rig, 'eyelash_happy_left');
+      return v[((segY / 2) * (segX + 1) + segX / 2) * 2 + 1];
+    };
+    rig.step(STILL);
+    const restMiddle = middle();
+    let shut = false;
+    for (let i = 0; i < 4 * 60 && !shut; i++) {
+      rig.step(STILL);
+      shut = rig.readSignal('eye.blink') >= 0.999;
+    }
+    expect(shut).toBe(true);
+    const opacity = (id: string): number => (mesh(rig, id).material as THREE.ShaderMaterial).uniforms.uOpacity.value as number;
+    expect(opacity('eyelash_happy_left')).toBeGreaterThan(0.95);
+    expect(opacity('eyelash_open_left')).toBeLessThan(0.05);
+    expect(happy.visible).toBe(true);
+    // Master y grows down: the middle of the arc comes down to a flat lid.
+    expect(middle() - restMiddle).toBeGreaterThan(3);
+
+    // The happy expression keeps its arc.
+    const cozy = makeRig();
+    cozy.setExpression('cozy', true);
+    cozy.step(STILL);
+    expect(cozy.readSignal('eye.happyLid')).toBe(1);
+    expect(cozy.readSignal('eye.blinkLid')).toBe(0);
+  });
+
+  it('tilts her head for every expression that rolls it', () => {
+    const rolled = Object.entries(TEMPLATE.expressions).filter(([, e]) => (e.params.headRoll ?? 0) !== 0);
+    expect(rolled.length).toBeGreaterThan(2);
+    for (const [name, spec] of rolled) {
+      const rig = makeRig();
+      rig.setExpression(name, true);
+      for (let i = 0; i < 60; i++) rig.step(STILL);
+      // The head turns on the neck by the expression's roll (the body leans on top).
+      const onNeck = boneTurn(rig, 'head') - boneTurn(rig, 'neck');
+      expect(onNeck, name).toBeCloseTo(spec.params.headRoll, 2);
+    }
+  });
+
+  it('sways her head by under a degree at idle, and not under a tracked face', () => {
+    const roll = (f: FaceDrive | null): number[] => {
+      const rig = makeRig();
+      const out: number[] = [];
+      for (let i = 0; i < 20 * 30; i++) {
+        rig.step({ ...STILL, dt: 1 / 30, time: i / 30, face: f });
+        out.push(rig.readSignal('head.roll'), rig.readSignal('head.yaw'));
+      }
+      return out;
+    };
+    const idle = roll(null);
+    const rolls = idle.filter((_, i) => i % 2 === 0);
+    const yaws = idle.filter((_, i) => i % 2 === 1);
+    expect(Math.max(...rolls) - Math.min(...rolls)).toBeGreaterThan(0.01);
+    expect(Math.max(...rolls.map(Math.abs))).toBeLessThan(THREE.MathUtils.degToRad(1));
+    expect(Math.max(...yaws) - Math.min(...yaws)).toBeGreaterThan(0.02);
+    // A full yaw turns her head on its ellipsoid by asin(0.28) = 16.3 degrees: under 1 degree is under 0.06.
+    expect(Math.max(...yaws.map(Math.abs))).toBeLessThan(0.06);
+    expect(roll(face({})).every((v) => v === 0)).toBe(true);
+  });
+
+  it('breathes every 3-5 s, lifting her chest and shoulders', () => {
+    const rig = makeRig();
+    const chest: number[] = [];
+    const shoulder: number[] = [];
+    for (let i = 0; i < 12 * 30; i++) {
+      rig.step({ ...STILL, dt: 1 / 30, time: i / 30 });
+      chest.push(bone(rig, 'chest').at[1]);
+      shoulder.push(bone(rig, 'upperArm.L').at[1]);
+    }
+    const mean = chest.reduce((a, b) => a + b, 0) / chest.length;
+    // Master y grows down: an inhale starts where the chest crosses its middle going up.
+    const inhales = chest.flatMap((y, i) => (i > 0 && chest[i - 1] > mean && y <= mean ? [i / 30] : []));
+    const periods = inhales.slice(1).map((t, i) => t - inhales[i]);
+    expect(periods.length).toBeGreaterThanOrEqual(2);
+    for (const p of periods) {
+      // [StatPearls] 12-20 breaths a minute at rest.
+      expect(p).toBeGreaterThan(3);
+      expect(p).toBeLessThan(5);
+    }
+    expect(Math.max(...chest) - Math.min(...chest)).toBeGreaterThan(3);
+    expect(Math.max(...shoulder) - Math.min(...shoulder)).toBeGreaterThan(Math.max(...chest) - Math.min(...chest));
+  });
+
+  it('walks lifting one foot then the other, about two steps a second, never crossing her legs', () => {
+    const rig = makeRig();
+    const restTip = (name: string): [number, number] => MANIFEST.skeleton.find((b) => b.name === name)!.tip!;
+    const gap = restTip('shin.L')[0] - restTip('shin.R')[0];
+    let side = 0;
+    let steps = 0;
+    for (let i = 1; i <= 4 * 60; i++) {
+      rig.step({ ...STILL, moveInput: 1 });
+      const left = bone(rig, 'shin.L').tip;
+      const right = bone(rig, 'shin.R').tip;
+      // Her left foot is on the viewer's right; it stays there, most of the rest gap apart.
+      expect(left[0] - right[0]).toBeGreaterThan(0.6 * gap);
+      // Master y grows down: positive when her left foot is the higher.
+      const lift = right[1] - left[1];
+      if (i > 60 && Math.abs(lift) > 10 && Math.sign(lift) !== side) {
+        side = Math.sign(lift);
+        steps++;
+      }
+    }
+    // Typical walking cadence is 100-120 steps a minute.
+    expect(steps / 3).toBeGreaterThan(1.6);
+    expect(steps / 3).toBeLessThan(2.4);
+  });
+
+  it('looks around in small saccades at idle, and only where a tracked face looks', () => {
+    const rig = makeRig();
+    const gaze: number[] = [];
+    for (let i = 0; i < 5 * 60; i++) {
+      rig.step(STILL);
+      gaze.push(rig.readSignal('gaze.x'));
+    }
+    const jumps = gaze.filter((g, i) => i > 0 && Math.abs(g - gaze[i - 1]) > 1e-6).length;
+    expect(jumps).toBeGreaterThan(2);
+    expect(Math.max(...gaze.map(Math.abs))).toBeGreaterThan(0.1 * TEMPLATE.eyes.gaze.limit[0]);
+    const tracked = makeRig();
+    for (let i = 0; i < 5 * 60; i++) {
+      tracked.step({ ...STILL, face: face({ gazeX: 0.5 }) });
+      expect(tracked.readSignal('gaze.x')).toBeCloseTo(0.5 * TEMPLATE.eyes.gaze.limit[0], 9);
+    }
   });
 });
 
@@ -454,6 +666,38 @@ describe('Koharu mouth', () => {
       expect(lDown, id).toBeLessThan(l0 - 1);
       expect(rDown, id).toBeLessThan(r0 - 1);
     }
+  });
+
+  it('turns the drawn closed line over for a frown, and keeps the open mouth open', () => {
+    // Where the drawn line is: its middle and its two ends, master px.
+    const [x0, y0, x1, y1] = layerMeta('mouth_neutral').bbox;
+    const inkAt = (x: number): number => {
+      let sum = 0;
+      let weight = 0;
+      for (let y = y0; y < y1; y += 0.25) {
+        const a = alpha('mouth_neutral', x, y);
+        sum += a * y;
+        weight += a;
+      }
+      return weight > 0 ? sum / weight : Number.NaN;
+    };
+    const columns: number[] = [];
+    for (let x = x0 + 0.5; x < x1; x += 0.5) if (!Number.isNaN(inkAt(x))) columns.push(x);
+    // The line is faint in the middle: take its lowest inked point there.
+    const lowest = columns.reduce((a, b) => (inkAt(b) > inkAt(a) ? b : a));
+    const drawn = [columns[1], lowest, columns[columns.length - 2]].map((x) => [x, inkAt(x)] as [number, number]);
+    // As drawn the line smiles: its ends sit above its middle.
+    expect(drawn[0][1]).toBeLessThan(drawn[1][1]);
+    expect(drawn[2][1]).toBeLessThan(drawn[1][1]);
+    const rig = held({ mouthForm: -1 });
+    const v = masterVertices(rig, 'mouth_neutral');
+    const [left, middle, right] = drawn.map(([x, y]) => follow(rig, 'mouth_neutral', v, x, y)[1]);
+    // Frowning, both ends come down well below the middle (a symmetric smile-sized drop left them 2-3 px below: flat at closeup zoom).
+    expect(left).toBeGreaterThan(middle + 4.5);
+    expect(right).toBeGreaterThan(middle + 4.5);
+    const open = held({ mouthOpen: 0.6 });
+    const openFrown = held({ mouthOpen: 0.6, mouthForm: -1 });
+    expect(area(openFrown, 'mouth_open')).toBeGreaterThan(0.75 * area(open, 'mouth_open'));
   });
 
   it('shifts sideways with the performer', () => {

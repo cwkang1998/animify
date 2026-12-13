@@ -4,12 +4,13 @@ import type { WindSample } from '../physics';
 import { Spring1D } from '../physics';
 import { createClippedIrisMaterial, createDeformableLayerMaterial } from '../shaders';
 import { compileDeformer, type CompiledDeformer } from './deformers';
+import { Blinker, EyeMotion } from './eyes';
 import { applyFaceToBrows, blendBlink, publishFaceSignals, softLimit, type FaceDrive } from './faceDrive';
 import { HeadTurn, headEllipseOf } from './headTurn';
 import { MouthRig } from './mouth';
 import type { CharacterManifest, ExpressionSpec, RigTemplate, RoleRig } from './schema';
 import { CompiledLinear, SignalTable } from './signals';
-import { HEAD_BONE, Skeleton, type HeadFrame } from './skeleton';
+import { HEAD_BONE, Skeleton, type HeadFrame, type SkeletonFrame } from './skeleton';
 import { buildSkin, MAX_INFLUENCES, skinLayer, type Skin } from './skinning';
 
 const { clamp, lerp } = THREE.MathUtils;
@@ -31,9 +32,13 @@ const EXPRESSION_RATE = 9;
 const WALK_MAX_SPEED = 0.62;
 const WALK_LIMIT = 0.52;
 const WALK_ACCEL_RATE = 10;
-/** Stride cadence: steps per second at a standstill-to-walk transition, and per unit speed. */
-const STRIDE_RATE = 7.2;
-const STRIDE_RATE_PER_SPEED = 3.5;
+/**
+ * Stride phase rate (rad/s) as she starts to walk, and added per unit of speed:
+ * at full speed one stride (two steps) a second, a walking cadence of about 2
+ * steps/s.
+ */
+const STRIDE_RATE = 4.6;
+const STRIDE_RATE_PER_SPEED = 2.7;
 /** At rest the stride phase keeps drifting slowly so the pose settles gently. */
 const STRIDE_IDLE_RATE = 0.4;
 /** Walking speed at which the gait reaches full strength. */
@@ -47,7 +52,6 @@ const MAX_EYE_OPEN = 1.15;
 const BLINK_HAPPY_LID_FROM = 0.72;
 /** ...and past this the open lid fades out, so mid-blink shows a closed eye. */
 const BLINK_OPEN_LID_FROM = 0.75;
-const DOUBLE_BLINK_GAP = 0.14;
 
 /** Twitch strengths are tuned as one 60 fps frame of impulse. */
 const TWITCH_FRAME = 1 / 60;
@@ -57,7 +61,7 @@ const TWITCH_FRAME = 1 / 60;
  * eye on the screen's left. A layer whose id ends in `_left` (the character's own
  * left eye, on the viewer's right) reads the `R` one where its role says `eye.open`.
  */
-const EYE_SIGNALS = ['eye.open', 'eye.blink', 'eye.openLid', 'eye.happyLid'] as const;
+const EYE_SIGNALS = ['eye.open', 'eye.blink', 'eye.openLid', 'eye.happyLid', 'eye.blinkLid'] as const;
 const SIDES = ['L', 'R'] as const;
 type Side = (typeof SIDES)[number];
 
@@ -79,6 +83,9 @@ const FRAME_SIGNALS = [
   'head.yawVel',
   'head.pitchVel',
   'head.rollVel',
+  'gaze.x',
+  'gaze.y',
+  'idle.weight',
   ...EYE_SIGNALS,
   ...SIDES.flatMap((side) => EYE_SIGNALS.map((name) => `${name}${side}`)),
 ];
@@ -200,9 +207,13 @@ export class CharacterRig {
     strengths: number[];
   }> = [];
 
-  private readonly headYaw: CompiledLinear;
-  private readonly headPitch: CompiledLinear;
-  private readonly headRoll: CompiledLinear;
+  /** The template's head yaw, pitch and roll. */
+  private readonly headTurn: CompiledLinear[];
+  /** Per axis (yaw, pitch, roll): where the template aims the head, and where it is and how fast it moves on the follow spring. */
+  private readonly headAim = new Float64Array(3);
+  private readonly headNow = new Float64Array(3);
+  private readonly headVel = new Float64Array(3);
+  private headStarted = false;
   private readonly gazeX: CompiledLinear;
   private readonly gazeY: CompiledLinear;
   private prevHeadYaw = 0;
@@ -212,10 +223,13 @@ export class CharacterRig {
   private walkVel = 0;
   private walkPhase = 0;
 
-  private blinkTimer: number;
-  private blinkProgress = 0;
-  private isBlinking = false;
-  private pendingDoubleBlink = false;
+  private readonly blinker: Blinker;
+  private readonly eyeMotion: EyeMotion;
+  /** Slots of the eye signals: per side (SIDES order), then both eyes, EYE_SIGNALS.length each. */
+  private readonly eyeSlots: Int32Array;
+  private readonly eyeValues = new Float64Array(EYE_SIGNALS.length);
+  private readonly eyeMean = new Float64Array(EYE_SIGNALS.length);
+  private readonly skeletonFrame: SkeletonFrame = { dt: 0, headRoll: 0, air: 0, offsetX: 0, offsetY: 0 };
 
   private readonly mouth: MouthRig | null = null;
   private talking = false;
@@ -268,14 +282,17 @@ export class CharacterRig {
       });
     }
 
-    this.headYaw = new CompiledLinear(sig, rig.head.yaw);
-    this.headPitch = new CompiledLinear(sig, rig.head.pitch);
-    this.headRoll = new CompiledLinear(sig, rig.bones[HEAD_BONE]?.rotate);
+    this.headTurn = [rig.head.yaw, rig.head.pitch, rig.bones[HEAD_BONE]?.rotate].map((l) => new CompiledLinear(sig, l));
     this.gazeX = new CompiledLinear(sig, rig.eyes.gaze.x);
     this.gazeY = new CompiledLinear(sig, rig.eyes.gaze.y);
-    this.blinkTimer = rig.eyes.blink.first;
+    this.blinker = new Blinker(rig.eyes.blink);
+    this.eyeMotion = new EyeMotion(rig.eyes.gaze.saccade, rig.eyes.gaze.limit);
     if (rig.mouth) this.mouth = new MouthRig(rig.mouth, rig.params, sig);
     for (const name of FRAME_SIGNALS) sig.slot(name);
+    this.eyeSlots = Int32Array.from([
+      ...SIDES.flatMap((side) => EYE_SIGNALS.map((name) => sig.slot(`${name}${side}`))),
+      ...EYE_SIGNALS.map((name) => sig.slot(name)),
+    ]);
     publishFaceSignals(sig, null);
 
     const mw = manifest.masterWidth;
@@ -446,6 +463,12 @@ export class CharacterRig {
         renderOrder: RENDER_ORDER_BASE + idx,
       });
       this.group.add(layer.mesh);
+      if (meta.skin?.weights && (layer.segX !== grid[0] || layer.segY !== grid[1])) {
+        throw new Error(
+          `Layer "${meta.id}": explicit skin weights need a grid of at least 16 x 16; ` +
+            `its ${grid[0]} x ${grid[1]} grid is raised to ${layer.segX} x ${layer.segY}, which would renumber the vertices`
+        );
+      }
 
       const wanted = meta.skin?.bones ?? role.skin ?? [rootName];
       let bones = wanted.map((name) => sk.index(name)).filter((i) => i >= 0);
@@ -490,9 +513,9 @@ export class CharacterRig {
   }
 
   private stepSignals(input: RigFrameInput): void {
-    const { dt, time } = input;
+    const { dt, time, face } = input;
     const sig = this.signals;
-    const rig = this.rig;
+    const faceWeight = clamp(face?.weight ?? 0, 0, 1);
 
     sig.set('pointer.x', input.pointerX);
     sig.set('pointer.y', input.pointerY);
@@ -506,16 +529,16 @@ export class CharacterRig {
       this.paramState[i] = lerp(this.paramState[i], this.paramTarget[i], exprRate);
       sig.values[this.paramSlots[i]] = this.paramState[i];
     }
-    publishFaceSignals(sig, input.face);
+    publishFaceSignals(sig, face);
+    sig.set('idle.weight', 1 - faceWeight);
     // Pins apply after each stage, so the stages after it read the pinned value.
     this.applyPins();
     // Talking goes over the expression's mouth, and a tracked face over both, by its weight.
-    this.mouth?.step(dt, exprRate, this.talking, input.face);
-    applyFaceToBrows(sig, input.face);
+    this.mouth?.step(dt, exprRate, this.talking, face);
+    applyFaceToBrows(sig, face);
     this.applyPins();
 
     this.stepWalk(dt, input.moveInput);
-    this.stepEyes(this.stepBlink(dt), input.face);
 
     // A twitch fires one of its signals for a single frame, as an impulse.
     for (const tw of this.twitches) {
@@ -533,12 +556,49 @@ export class CharacterRig {
       sig.values[osc.slot] = Math.sin(time * osc.speed) * osc.amp * gate;
     }
 
-    // Head pose and its velocity. Past the range the head eases into its limit instead of stopping dead.
-    const face = input.face;
-    const faceWeight = clamp(face?.weight ?? 0, 0, 1);
-    sig.set('head.yaw', softLimit(this.headYaw.eval() + (face ? face.yaw * faceWeight : 0), 1));
-    sig.set('head.pitch', softLimit(this.headPitch.eval() + (face ? face.pitch * faceWeight : 0), 1));
-    sig.set('head.roll', softLimit(this.headRoll.eval() + (face ? face.roll * faceWeight : 0), rig.head.rollLimit));
+    this.stepHead(dt, face, faceWeight);
+    // A fast turn of the head (where it is aimed, so the blink starts with the turn) fires a blink.
+    const faceYaw = face ? face.yaw * faceWeight : 0;
+    const facePitch = face ? face.pitch * faceWeight : 0;
+    this.blinker.watchTurn(this.headAim[0] + faceYaw, this.headAim[1] + facePitch, dt);
+    this.stepEyes(this.blinker.step(dt, this.talking), face);
+    this.stepGaze(dt, face, faceWeight);
+    this.applyPins();
+
+    for (const s of this.springs) {
+      sig.values[s.slot] = s.spring.step(s.target.eval(), dt, s.impulse.eval());
+    }
+    this.applyPins();
+  }
+
+  /**
+   * Head pose and its velocity. The template's own turn follows its aim on the
+   * follow spring and a tracked face's adds at once; past the range the head
+   * eases into its limit instead of stopping dead.
+   */
+  private stepHead(dt: number, face: FaceDrive | null | undefined, faceWeight: number): void {
+    const sig = this.signals;
+    const follow = this.rig.head.follow;
+    for (let k = 0; k < 3; k++) {
+      const aim = this.headTurn[k].eval();
+      this.headAim[k] = aim;
+      if (follow === undefined || !this.headStarted) {
+        this.headNow[k] = aim;
+        this.headVel[k] = 0;
+      } else {
+        // One exact step of a critically damped spring (as physics.ts criticalSpring), without a tuple.
+        const d = this.headNow[k] - aim;
+        const e = Math.exp(-follow * dt);
+        const j = (this.headVel[k] + follow * d) * dt;
+        this.headNow[k] = aim + (d + j) * e;
+        this.headVel[k] = (this.headVel[k] - follow * j) * e;
+      }
+    }
+    this.headStarted = true;
+    const now = this.headNow;
+    sig.set('head.yaw', softLimit(now[0] + (face ? face.yaw * faceWeight : 0), 1));
+    sig.set('head.pitch', softLimit(now[1] + (face ? face.pitch * faceWeight : 0), 1));
+    sig.set('head.roll', softLimit(now[2] + (face ? face.roll * faceWeight : 0), this.rig.head.rollLimit));
     this.applyPins();
     const headYaw = sig.get('head.yaw');
     const headPitch = sig.get('head.pitch');
@@ -550,11 +610,23 @@ export class CharacterRig {
     this.prevHeadYaw = headYaw;
     this.prevHeadPitch = headPitch;
     this.prevHeadRoll = headRoll;
+  }
 
-    for (const s of this.springs) {
-      sig.values[s.slot] = s.spring.step(s.target.eval(), dt, s.impulse.eval());
-    }
-    this.applyPins();
+  /**
+   * Where the eyes look (`gaze.x`, `gaze.y`): the template's aim, plus the turn
+   * the head has still to make (so the eyes lead it), moved by saccades and
+   * smooth pursuit with the idle wander; then a tracked face's gaze by its weight.
+   */
+  private stepGaze(dt: number, face: FaceDrive | null | undefined, faceWeight: number): void {
+    const gaze = this.rig.eyes.gaze;
+    const [limitX, limitY] = gaze.limit;
+    const [leadX, leadY] = gaze.lead ?? [0, 0];
+    const aimX = clamp(this.gazeX.eval() + leadX * (this.headAim[0] - this.headNow[0]), -limitX, limitX);
+    const aimY = clamp(this.gazeY.eval() + leadY * (this.headAim[1] - this.headNow[1]), -limitY, limitY);
+    this.eyeMotion.step(dt, aimX, aimY, 1 - faceWeight);
+    const sig = this.signals;
+    sig.set('gaze.x', clamp(this.eyeMotion.x + (face ? face.gazeX * limitX * faceWeight : 0), -limitX, limitX));
+    sig.set('gaze.y', clamp(this.eyeMotion.y + (face ? face.gazeY * limitY * faceWeight : 0), -limitY, limitY));
   }
 
   private applyPins(): void {
@@ -576,80 +648,56 @@ export class CharacterRig {
     sig.set('walk.stride', stride * activity);
   }
 
-  /** Returns how closed the eyes are from the automatic blink alone, 0..1. */
-  private stepBlink(dt: number): number {
-    const blink = this.rig.eyes.blink;
-    this.blinkTimer -= dt;
-    if (this.blinkTimer <= 0 && !this.isBlinking) {
-      this.isBlinking = true;
-      this.blinkProgress = 0;
-      this.pendingDoubleBlink = Math.random() < blink.doubleChance;
-    }
-    if (!this.isBlinking) return 0;
-
-    this.blinkProgress += dt / blink.duration;
-    if (this.blinkProgress >= 1) {
-      this.isBlinking = false;
-      this.blinkProgress = 0;
-      this.blinkTimer = this.pendingDoubleBlink ? DOUBLE_BLINK_GAP : randomBetween(blink.interval);
-      this.pendingDoubleBlink = false;
-      return 0;
-    }
-    const close = Math.sin(this.blinkProgress * Math.PI);
-    return close * close;
-  }
-
   /**
    * Eye signals, per eye and for both (the mean): openness combines the
    * expression with the blink or the performer's own eye (below 0 when they open
    * it wide), and the happy (closed-arc) lid takes over from the open lid for the
-   * expression and for the deepest part of a blink.
+   * expression and for the deepest part of a blink; `eye.blinkLid` is how much of
+   * the closed lid is there for the blink rather than the expression.
    */
   private stepEyes(autoClose: number, face: FaceDrive | null | undefined): void {
     const sig = this.signals;
     const eyes = this.rig.eyes;
     const happy = sig.get(eyes.happyParam);
     const open = sig.get(eyes.openParam);
-    const mean = [0, 0, 0, 0];
-    for (const side of SIDES) {
-      const close = blendBlink(autoClose, face, side);
+    const v = sig.values;
+    const n = EYE_SIGNALS.length;
+    const values = this.eyeValues;
+    const mean = this.eyeMean;
+    mean.fill(0);
+    for (let s = 0; s < SIDES.length; s++) {
+      const close = blendBlink(autoClose, face, SIDES[s]);
       const happyFromBlink = Math.max(0, (close - BLINK_HAPPY_LID_FROM) / (1 - BLINK_HAPPY_LID_FROM));
       const openFadeFromBlink = Math.max(0, (close - BLINK_OPEN_LID_FROM) / (1 - BLINK_OPEN_LID_FROM));
-      const values = [
-        clamp(open * (1 - close), 0, MAX_EYE_OPEN),
-        Math.max(0, close),
-        clamp(1 - happy * MAX_EYE_OPEN - openFadeFromBlink, 0, 1),
-        clamp(Math.max(happy, happyFromBlink), 0, 1),
-      ];
-      EYE_SIGNALS.forEach((name, k) => {
-        sig.set(`${name}${side}`, values[k]);
+      // In EYE_SIGNALS order.
+      values[0] = clamp(open * (1 - close), 0, MAX_EYE_OPEN);
+      values[1] = Math.max(0, close);
+      values[2] = clamp(1 - happy * MAX_EYE_OPEN - openFadeFromBlink, 0, 1);
+      values[3] = clamp(Math.max(happy, happyFromBlink), 0, 1);
+      values[4] = clamp(happyFromBlink - happy, 0, 1);
+      for (let k = 0; k < n; k++) {
+        v[this.eyeSlots[s * n + k]] = values[k];
         mean[k] += values[k] / SIDES.length;
-      });
+      }
     }
-    EYE_SIGNALS.forEach((name, k) => sig.set(name, mean[k]));
+    for (let k = 0; k < n; k++) v[this.eyeSlots[SIDES.length * n + k]] = mean[k];
   }
 
   /** Poses the skeleton, then each layer: opacity, eye uniforms, deformers and skinning. */
   private poseLayers(input: RigFrameInput): void {
     const sig = this.signals;
-    const rig = this.rig;
-
-    const [gazeLimitX, gazeLimitY] = rig.eyes.gaze.limit;
-    const face = input.face;
-    const faceWeight = clamp(face?.weight ?? 0, 0, 1);
-    const gazeX = clamp(this.gazeX.eval() + (face ? face.gazeX * gazeLimitX * faceWeight : 0), -gazeLimitX, gazeLimitX);
-    const gazeY = clamp(this.gazeY.eval() + (face ? face.gazeY * gazeLimitY * faceWeight : 0), -gazeLimitY, gazeLimitY);
+    const gazeX = sig.get('gaze.x');
+    const gazeY = sig.get('gaze.y');
 
     const head = this.head;
     head.turn.set(sig.get('head.yaw'), sig.get('head.pitch'), head.radiusX, head.radiusY);
     this.group.position.set(this.walkX, 0, 0);
-    this.skeleton.pose({
-      dt: input.dt,
-      headRoll: sig.get('head.roll'),
-      air: sig.get('wind.force') - sig.get('walk.vel'),
-      offsetX: this.walkX,
-      offsetY: 0,
-    });
+    const frame = this.skeletonFrame;
+    frame.dt = input.dt;
+    frame.headRoll = sig.get('head.roll');
+    frame.air = sig.get('wind.force') - sig.get('walk.vel');
+    frame.offsetX = this.walkX;
+    this.skeleton.pose(frame);
 
     for (const rl of this.layers) {
       const layer = rl.layer;

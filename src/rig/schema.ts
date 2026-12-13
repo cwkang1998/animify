@@ -226,6 +226,97 @@ export interface MouthSpec {
   talk: TalkSpec;
 }
 
+/**
+ * The automatic blink, which shows while no tracked face drives the eyes. Blinks
+ * come at log-normal intervals (as measured spontaneous blinks do), more often
+ * while talking; each closes quickly, holds and opens about half as fast, easing
+ * out. A fast head turn larger than `turn` fires one as it starts.
+ */
+export interface BlinkSpec {
+  /**
+   * Mean seconds between blinks at rest.
+   * @exclusiveMinimum 0
+   */
+  interval: number;
+  /**
+   * Mean seconds between blinks while talking. Default: `interval`.
+   * @exclusiveMinimum 0
+   */
+  talkInterval?: number;
+  /**
+   * How much the intervals vary: the sigma of their log-normal distribution
+   * (0 = every interval the mean, 0.6 = most between half and twice the median).
+   * @minimum 0
+   */
+  spread: number;
+  /** Seconds before the first blink. */
+  first: number;
+  /**
+   * Seconds the lids take to close.
+   * @exclusiveMinimum 0
+   */
+  close: number;
+  /**
+   * Seconds the eyes stay shut. Default 0.
+   * @minimum 0
+   */
+  hold?: number;
+  /**
+   * Seconds the lids take to open again, easing out.
+   * @exclusiveMinimum 0
+   */
+  open: number;
+  /**
+   * Chance that a blink is followed at once by a second.
+   * @minimum 0
+   * @maximum 1
+   */
+  doubleChance: number;
+  /**
+   * A head turn larger than this, in `head.yaw` / `head.pitch` units, made
+   * faster than about a third of a second, fires a blink as it starts. Default:
+   * turns fire none.
+   * @exclusiveMinimum 0
+   */
+  turn?: number;
+}
+
+/**
+ * Idle eye movement: the eyes rest on a point for a while (a fixation), then
+ * jump to the next (a saccade) in a few hundredths of a second.
+ */
+export interface SaccadeSpec {
+  /**
+   * Seconds each fixation lasts, [shortest, longest]. Short ones are likelier:
+   * the time past the shortest is exponential, cut at the longest.
+   */
+  fixation: [number, number];
+  /**
+   * How far each jump goes, [min, max], as a share of the gaze `limit`. The eyes
+   * wander at most the max from where `x` and `y` point them.
+   */
+  amplitude: [number, number];
+}
+
+/**
+ * Where the eyes look inside the head (the iris offset in its clip mask), each a
+ * weighted sum of signals clamped to +-`limit`. A tracked face's gaze adds its
+ * own by its weight. The rig publishes the result as `gaze.x`, `gaze.y`.
+ */
+export interface GazeSpec {
+  x: Linear;
+  y: Linear;
+  limit: [number, number];
+  /**
+   * Gaze per unit of `head.yaw` / `head.pitch` the head still has to turn while
+   * it follows its own turn (`head.follow`): the eyes get there first and come
+   * back toward the middle as the head arrives. Default [0, 0].
+   */
+  lead?: [number, number];
+  /** Idle saccades. The eyes move between fixations by their weight 1 - `face.weight` (`idle.weight`). */
+  saccade?: SaccadeSpec;
+}
+
 export interface RigTemplate {
   /** Every expression parameter with its resting value. */
   params: Record<string, number>;
@@ -242,12 +333,20 @@ export interface RigTemplate {
     yaw: Linear;
     pitch: Linear;
     rollLimit: number;
+    /**
+     * How quickly the head follows its own yaw, pitch and roll (a tracked face's
+     * it takes at once): the angular frequency of a critically damped spring,
+     * rad/s. Half of a sudden turn is done after 1.68 / follow seconds. Default:
+     * at once.
+     * @exclusiveMinimum 0
+     */
+    follow?: number;
   };
   eyes: {
     openParam: string;
     happyParam: string;
-    gaze: { x: Linear; y: Linear; limit: [number, number] };
-    blink: { interval: [number, number]; first: number; duration: number; doubleChance: number };
+    gaze: GazeSpec;
+    blink: BlinkSpec;
   };
   /** Bone motion by bone name; bones the character lacks are ignored. */
   bones: Record<string, BoneChannels>;

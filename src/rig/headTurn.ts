@@ -19,9 +19,18 @@ const HEAD_RIM_SOFTNESS = 0.1;
 
 export type HeadEllipse = NonNullable<CharacterManifest['headEllipse']>;
 
-/** The head_base layer's box, slightly enlarged, as the surface the head turns on. */
+/**
+ * The manifest's head ellipse, else the head_base layer's box slightly enlarged,
+ * as the surface the head turns on. Throws on a radius that is not above 0.
+ */
 export function headEllipseOf(manifest: CharacterManifest): HeadEllipse {
-  if (manifest.headEllipse) return manifest.headEllipse;
+  if (manifest.headEllipse) {
+    const [rx, ry] = manifest.headEllipse.radius;
+    if (!(rx > 0 && ry > 0 && Number.isFinite(rx) && Number.isFinite(ry))) {
+      throw new Error(`headEllipse: radius [${rx}, ${ry}] must be above 0 on both axes`);
+    }
+    return manifest.headEllipse;
+  }
   const head =
     manifest.layers.find((l) => l.id === 'head_base') ?? manifest.layers.find((l) => l.role === 'head_base');
   if (!head) {

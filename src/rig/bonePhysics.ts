@@ -3,9 +3,21 @@ import type { Skeleton, SkeletonFrame } from './skeleton';
 
 /** Physics steps at a fixed rate whatever the frame rate, and at most this many per frame. */
 const STEP_RATE = 120;
+const STEP = 1 / STEP_RATE;
 const MAX_STEPS = 8;
 /** Drag is given per 1/60 s. */
 const DRAG_FRAME_RATE = 60;
+/** The fields every physics preset needs, each a finite number. */
+const PRESET_FIELDS = ['stiffness', 'gravity', 'drag', 'wind', 'maxAngle'] as const;
+
+/** Throws, naming the preset and the field, unless every field of `preset` is a finite number. */
+export function checkPhysicsPreset(name: string, preset: PhysicsPreset): void {
+  for (const field of PRESET_FIELDS) {
+    if (!Number.isFinite(preset[field])) {
+      throw new Error(`Physics preset "${name}": "${field}" is missing or not a number`);
+    }
+  }
+}
 
 function wrapAngle(a: number): number {
   return a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
@@ -17,8 +29,11 @@ function wrapAngle(a: number): number {
  * holds it (stiffness) and as drawn on the canvas (gravity), pushed by the air
  * (wind minus the walking speed), and slowed by drag on its speed relative to its
  * joint; then it is put back at the bone's length, within maxAngle of where its
- * parent holds it. A chain root's joint and turn are interpolated across each
- * frame's fixed steps, so the motion does not depend on the frame rate.
+ * parent holds it. Steps are a fixed 1/120 s: a frame runs the steps that fit in
+ * its time plus what the last left over, a chain root's joint and turn are
+ * interpolated to each step's time, and what is drawn blends the last two steps'
+ * swing by the time left over, so the motion is the same at any frame rate and
+ * smooth at rates above 120 Hz.
  */
 export class BonePhysics {
   private readonly n: number;
@@ -45,6 +60,16 @@ export class BonePhysics {
   private readonly jointX: Float64Array;
   private readonly jointY: Float64Array;
   private readonly angle: Float64Array;
+  /** The bone's turn from its parent after the latest step, and after the one before. */
+  private readonly swing: Float64Array;
+  private readonly lastSwing: Float64Array;
+  /** What is drawn this frame: joint (stage space) and world rotation. */
+  private readonly drawX: Float64Array;
+  private readonly drawY: Float64Array;
+  private readonly drawAngle: Float64Array;
+  /** Seconds of frame time not yet simulated, under one step. */
+  private carry = 0;
+  private warnedBroken = false;
   /** Chain roots: the joint and the parent's rotation at the last frame and this one. */
   private readonly prevX: Float64Array;
   private readonly prevY: Float64Array;
@@ -84,6 +109,11 @@ export class BonePhysics {
     this.jointX = f();
     this.jointY = f();
     this.angle = f();
+    this.swing = f();
+    this.lastSwing = f();
+    this.drawX = f();
+    this.drawY = f();
+    this.drawAngle = f();
     this.prevX = f();
     this.prevY = f();
     this.prevAngle = f();
@@ -150,13 +180,14 @@ export class BonePhysics {
       this.restAll();
     }
 
-    const dt = Math.min(Math.max(frame.dt, 0), MAX_STEPS / STEP_RATE);
-    const steps = Math.ceil(dt * STEP_RATE - 1e-9);
-    if (steps > 0) {
-      const h = dt / steps;
-      for (let s = 1; s <= steps; s++) this.substep(s / steps, h, frame.air);
-    } else {
-      this.placeJoints();
+    // Step k ends k * STEP - carry after the last frame; the anchors are interpolated to that time.
+    const dt = Math.min(Math.max(frame.dt, 0), MAX_STEPS * STEP);
+    const before = this.carry;
+    const steps = Math.floor((before + dt) / STEP + 1e-9);
+    this.carry = Math.max(0, before + dt - steps * STEP);
+    for (let s = 1; s <= steps; s++) {
+      this.lastSwing.set(this.swing);
+      this.substep(dt > 0 ? Math.min(1, (s * STEP - before) / dt) : 1, STEP, frame.air);
     }
 
     let broken = false;
@@ -166,10 +197,41 @@ export class BonePhysics {
     this.prevX.set(this.nowX);
     this.prevY.set(this.nowY);
     this.prevAngle.set(this.nowAngle);
-    if (broken) this.restAll();
+    if (broken) {
+      if (!this.warnedBroken) {
+        this.warnedBroken = true;
+        console.warn('Bone physics went out of range (a non-finite input?); the physics bones were put back at rest.');
+      }
+      this.restAll();
+    }
 
+    this.placeDrawn(this.carry / STEP);
     for (let k = 0; k < n; k++) {
-      sk.setRigid(this.bones[k], this.jointX[k] - frame.offsetX, this.jointY[k] - frame.offsetY, this.angle[k]);
+      sk.setRigid(this.bones[k], this.drawX[k] - frame.offsetX, this.drawY[k] - frame.offsetY, this.drawAngle[k]);
+    }
+  }
+
+  /**
+   * The pose drawn this frame: chain roots at this frame's anchors, each bone
+   * turned from its parent (as drawn) by its swing blended `blend` of the way
+   * from the step before the latest to the latest.
+   */
+  private placeDrawn(blend: number): void {
+    for (let k = 0; k < this.n; k++) {
+      const p = this.parentSlot[k];
+      let phi: number;
+      if (p < 0) {
+        this.drawX[k] = this.nowX[k];
+        this.drawY[k] = this.nowY[k];
+        phi = this.nowAngle[k];
+      } else {
+        const c = Math.cos(this.drawAngle[p]);
+        const s = Math.sin(this.drawAngle[p]);
+        this.drawX[k] = this.drawX[p] + c * this.offX[k] - s * this.offY[k];
+        this.drawY[k] = this.drawY[p] + s * this.offX[k] + c * this.offY[k];
+        phi = this.drawAngle[p];
+      }
+      this.drawAngle[k] = phi + this.lastSwing[k] + (this.swing[k] - this.lastSwing[k]) * blend;
     }
   }
 
@@ -183,19 +245,14 @@ export class BonePhysics {
       const c = Math.cos(a);
       const s = Math.sin(a);
       this.angle[k] = a;
+      this.swing[k] = this.rho[k];
+      this.lastSwing[k] = this.rho[k];
       this.tipX[k] = this.jointX[k] + (c * this.dirX[k] - s * this.dirY[k]) * this.len[k];
       this.tipY[k] = this.jointY[k] + (s * this.dirX[k] + c * this.dirY[k]) * this.len[k];
       this.velX[k] = 0;
       this.velY[k] = 0;
     }
-  }
-
-  /** Joints for this frame without simulating (a frame of no time). */
-  private placeJoints(): void {
-    for (let k = 0; k < this.n; k++) {
-      const p = this.parentSlot[k];
-      this.placeJoint(k, p < 0 ? this.nowX[k] : 0, p < 0 ? this.nowY[k] : 0);
-    }
+    this.carry = 0;
   }
 
   /** Sets bone k's joint: (x, y) for a chain root, else where its parent's turn puts it. */
@@ -268,6 +325,7 @@ export class BonePhysics {
       this.tipX[k] = nx;
       this.tipY[k] = ny;
       this.angle[k] = a;
+      this.swing[k] = this.rho[k] + delta;
     }
   }
 }

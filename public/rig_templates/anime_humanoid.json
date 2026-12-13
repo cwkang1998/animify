@@ -117,11 +117,47 @@
  },
  "oscillators": {
   "breath": {
-   "speed": 2.15
+   "speed": 1.5708
   },
   "idleRoll": {
    "speed": 1.15,
-   "amp": 0.018
+   "amp": 0.011,
+   "gate": "idle.weight"
+  },
+  "idleRoll2": {
+   "speed": 0.71,
+   "amp": 0.006,
+   "gate": "idle.weight"
+  },
+  "idleYaw": {
+   "speed": 0.43,
+   "amp": 0.03,
+   "gate": "idle.weight"
+  },
+  "idleYaw2": {
+   "speed": 0.97,
+   "amp": 0.015,
+   "gate": "idle.weight"
+  },
+  "idleNod": {
+   "speed": 0.59,
+   "amp": 0.025,
+   "gate": "idle.weight"
+  },
+  "talkNod": {
+   "speed": 3.3,
+   "amp": 0.05,
+   "gate": "talk.active"
+  },
+  "talkSway": {
+   "speed": 2.1,
+   "amp": 0.04,
+   "gate": "talk.active"
+  },
+  "talkTilt": {
+   "speed": 1.37,
+   "amp": 0.015,
+   "gate": "talk.active"
   },
   "waveArm": {
    "speed": 7.8,
@@ -213,15 +249,21 @@
   "yaw": {
    "pointer.x": 0.85,
    "shyHunch": -0.14,
-   "walk.sway": 4.5
+   "walk.sway": 4.5,
+   "osc.idleYaw": 1,
+   "osc.idleYaw2": 1,
+   "osc.talkSway": 1
   },
   "pitch": {
    "pointer.y": 0.7,
    "headPitch": 1,
    "osc.breath": 0.035,
-   "talk.open": 0.025
+   "talk.open": 0.04,
+   "osc.idleNod": 1,
+   "osc.talkNod": 1
   },
-  "rollLimit": 0.32
+  "rollLimit": 0.32,
+  "follow": 18.85
  },
  "eyes": {
   "openParam": "eyeOpen",
@@ -238,16 +280,32 @@
    "limit": [
     0.12,
     0.1
-   ]
+   ],
+   "lead": [
+    0.12,
+    0.1
+   ],
+   "saccade": {
+    "fixation": [
+     0.5,
+     2.5
+    ],
+    "amplitude": [
+     0.1,
+     0.4
+    ]
+   }
   },
   "blink": {
-   "interval": [
-    2.4,
-    5.6
-   ],
+   "interval": 3.5,
+   "talkInterval": 2.3,
+   "spread": 0.6,
    "first": 2.6,
-   "duration": 0.19,
-   "doubleChance": 0.22
+   "close": 0.07,
+   "hold": 0.02,
+   "open": 0.15,
+   "doubleChance": 0.05,
+   "turn": 0.4
   }
  },
  "bones": {
@@ -259,7 +317,8 @@
   },
   "hips": {
    "x": {
-    "spring.bodyTilt": 0.04
+    "spring.bodyTilt": 0.04,
+    "walk.sway": 1
    }
   },
   "spine": {
@@ -282,6 +341,14 @@
    }
   },
   "head": {
+   "rotate": {
+    "headRoll": 1,
+    "pointer.x": -0.08,
+    "walk.vel": -0.08,
+    "osc.idleRoll": 1,
+    "osc.idleRoll2": 1,
+    "osc.talkTilt": 1
+   },
    "x": {
     "head.yaw": 0.016,
     "walk.sway": 0.45
@@ -302,7 +369,8 @@
     "waveWeight": -0.012
    },
    "y": {
-    "waveWeight": -0.008
+    "waveWeight": -0.008,
+    "osc.breath": 0.0012
    }
   },
   "foreArm.L": {
@@ -318,6 +386,9 @@
     "osc.breath": 0.025,
     "walk.stride": 0.2,
     "wind.force": 0.02
+   },
+   "y": {
+    "osc.breath": 0.0012
    }
   },
   "foreArm.R": {
@@ -328,22 +399,28 @@
   },
   "thigh.L": {
    "rotate": {
-    "walk.stride": 0.17
+    "walk.stride": -0.044
    }
   },
   "shin.L": {
    "rotate": {
-    "neg:walk.stride": -0.34
+    "neg:walk.stride": 0.06
+   },
+   "scaleY": {
+    "neg:walk.stride": -0.14
    }
   },
   "thigh.R": {
    "rotate": {
-    "walk.stride": -0.17
+    "walk.stride": -0.044
    }
   },
   "shin.R": {
    "rotate": {
-    "pos:walk.stride": -0.34
+    "pos:walk.stride": -0.06
+   },
+   "scaleY": {
+    "pos:walk.stride": -0.14
    }
   },
   "skirt.L.0": {
@@ -375,15 +452,15 @@
  "physics": {
   "hair": {
    "stiffness": 80,
-   "gravity": 40,
-   "drag": 0.2,
+   "gravity": 50,
+   "drag": 0.25,
    "wind": 8,
    "maxAngle": 0.3
   },
   "lock": {
    "stiffness": 140,
    "gravity": 50,
-   "drag": 0.22,
+   "drag": 0.28,
    "wind": 25,
    "maxAngle": 0.35
   },
@@ -397,21 +474,21 @@
   "bow": {
    "stiffness": 120,
    "gravity": 30,
-   "drag": 0.2,
+   "drag": 0.26,
    "wind": 25,
    "maxAngle": 0.4
   },
   "scarf": {
    "stiffness": 70,
    "gravity": 40,
-   "drag": 0.18,
+   "drag": 0.26,
    "wind": 20,
    "maxAngle": 0.45
   },
   "skirt": {
    "stiffness": 120,
    "gravity": 30,
-   "drag": 0.25,
+   "drag": 0.28,
    "wind": 9,
    "maxAngle": 0.2
   }
@@ -993,7 +1070,8 @@
      "type": "field",
      "mask": "arch",
      "y": {
-      "happyEyes": 0.004
+      "happyEyes": 0.004,
+      "eye.blinkLid": -0.008
      }
     }
    ],
@@ -1102,7 +1180,8 @@
      "type": "field",
      "mask": "cup",
      "y": {
-      "mouth.smile": -0.04
+      "pos:mouth.smile": -0.04,
+      "neg:mouth.smile": 0.07
      }
     },
     {
@@ -1162,7 +1241,8 @@
      "type": "field",
      "mask": "cup",
      "y": {
-      "mouth.smile": -0.04
+      "pos:mouth.smile": -0.04,
+      "neg:mouth.smile": 0.05
      }
     },
     {

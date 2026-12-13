@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WindField } from '../physics';
 import { CharacterRig, resolveRig, type RigFrameInput } from './characterRig';
 import { NEUTRAL_FACE, type FaceDrive } from './faceDrive';
-import type { BoneSpec, CharacterManifest, LayerMeta, RigTemplate, RoleRig } from './schema';
+import type { BoneSpec, CharacterManifest, LayerMeta, PhysicsPreset, RigTemplate, RoleRig } from './schema';
 
 const STILL: RigFrameInput = {
   dt: 1 / 60,
@@ -41,7 +41,7 @@ function makeTemplate(roles: Record<string, RoleRig>, extra: Partial<RigTemplate
       openParam: 'eyeOpen',
       happyParam: 'happyEyes',
       gaze: { x: {}, y: {}, limit: [0.1, 0.1] },
-      blink: { interval: [2, 4], first: 2, duration: 0.2, doubleChance: 0 },
+      blink: { interval: 3, spread: 0.3, first: 2, close: 0.07, open: 0.14, doubleChance: 0 },
     },
     bones: {},
     physics: {},
@@ -168,6 +168,21 @@ describe('a layer bound to one bone', () => {
     expect(worst).toBeLessThan(1e-3);
   });
 
+  it('scales along the screen axes about the joint by its scaleX and scaleY', () => {
+    const rig = build(
+      makeManifest([ARM], SKELETON),
+      makeTemplate({ arm: { skin: ['arm'] } }, { bones: { arm: { scaleX: { const: 0.5 }, scaleY: { const: -0.25 } } } })
+    );
+    const rest = masterVertices(rig, 'arm');
+    rig.step(STILL);
+    const posed = masterVertices(rig, 'arm');
+    const [jx, jy] = [260, 340];
+    rest.forEach(([x, y], i) => {
+      expect(posed[i][0]).toBeCloseTo(jx + (x - jx) * 1.5, 3);
+      expect(posed[i][1]).toBeCloseTo(jy + (y - jy) * 0.75, 3);
+    });
+  });
+
   it.each([
     { name: "without a grid of its own takes its role's", role: { grid: [20, 24] }, layerGrid: undefined, grid: [20, 24] },
     { name: "with its own keeps it over its role's", role: { grid: [20, 24] }, layerGrid: [32, 18], grid: [32, 18] },
@@ -233,6 +248,27 @@ describe('skinning to several bones', () => {
       expect(x).toBeCloseTo(rx + (lx - rx) * w, 3);
       expect(y).toBeCloseTo(ry + (ly - ry) * w, 3);
     });
+  });
+
+  it('moves a vertex given explicit weights by those alone, its automatic ones dropped', () => {
+    // Vertex 0 lies on `upper`; one explicit weight puts it wholly on `lower`.
+    const rig = build(
+      makeManifest([{ ...LIMB, skin: { weights: { lower: { v: [0], w: [1] } } } }], SKELETON),
+      makeTemplate({ limb: { skin: ['upper'] } }, { bones: { lower: { x: { const: 0.05 } } } })
+    );
+    const rest = masterVertices(rig, 'limb');
+    rig.step(STILL);
+    expect(masterVertices(rig, 'limb')[0][0] - rest[0][0]).toBeCloseTo(20, 3);
+    expect(rig.boneWeights('upper')[0].weights[0]).toBe(0);
+  });
+
+  it('rejects explicit weights on a grid the mesh raises to 16 x 16', () => {
+    expect(() =>
+      build(
+        makeManifest([{ ...LIMB, grid: [8, 8], skin: { weights: { upper: { v: [0], w: [1] } } } }], SKELETON),
+        makeTemplate({ limb: { skin: ['upper'] } })
+      )
+    ).toThrow(/8 x 8 grid is raised to 16 x 16/);
   });
 
   it('takes explicit weights over the automatic ones', () => {
@@ -339,6 +375,27 @@ describe('physics bones', () => {
     expect(tailAngle(walking)).toBeLessThan(-0.01);
   });
 
+  it('rests turned by its own rotate channel', () => {
+    const rig = build(
+      makeManifest([], SKELETON),
+      makeTemplate({}, { physics: { soft: { ...SOFT, gravity: 0 } }, bones: { tail: { rotate: { const: 0.3 } } } })
+    );
+    for (let i = 0; i < 300; i++) rig.step(STILL);
+    expect(tailAngle(rig)).toBeCloseTo(0.3, 3);
+  });
+
+  it('goes back to rest, warning once, when an input is not finite', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const rig = build(makeManifest([], SKELETON), makeTemplate({}, { physics: { soft: SOFT } }));
+    for (let i = 0; i < 30; i++) rig.step({ ...STILL, wind: { force: 1, turbulence: 0, gust: 0 } });
+    expect(tailAngle(rig)).toBeGreaterThan(0.01);
+    for (let i = 0; i < 5; i++) {
+      rig.step({ ...STILL, wind: { force: Number.NaN, turbulence: 0, gust: 0 } });
+      expect(tailAngle(rig)).toBeCloseTo(0, 9);
+    }
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
   it('never turns past maxAngle from where its parent holds it', () => {
     const rig = build(makeManifest([], SKELETON), makeTemplate({}, { physics: { soft: { ...SOFT, wind: 400, maxAngle: 0.25 } } }));
     for (let i = 0; i < 120; i++) {
@@ -355,9 +412,25 @@ describe('the skeleton', () => {
     { name: 'two bones of one name', skeleton: [...BODY, { ...BODY[3] }], error: /two bones are named "head"/ },
     { name: 'an unknown physics preset', skeleton: [...BODY, { name: 'x', parent: 'head', at: [1, 1], tip: [1, 9], physics: 'nope' }], error: /no physics preset "nope"/ },
     { name: 'a physics bone without a tip', skeleton: [...BODY, { name: 'x', parent: 'head', at: [1, 1], physics: 'soft' }], error: /needs a tip/ },
+    { name: 'a bone that is its own parent', skeleton: [BODY[0], { name: 'x', parent: 'x', at: [1, 1] }], error: /"x" has parent "x", which is not listed before it/ },
+    {
+      name: 'a physics preset missing a field',
+      skeleton: [...BODY, { name: 'x', parent: 'head', at: [1, 1], tip: [1, 9], physics: 'partial' }],
+      error: /preset "partial": "drag" is missing/,
+    },
   ] as Array<{ name: string; skeleton: BoneSpec[]; error: RegExp }>)('is rejected with $name', ({ skeleton, error }) => {
-    const template = makeTemplate({}, { physics: { soft: { stiffness: 1, gravity: 0, drag: 0.1, wind: 0, maxAngle: 1 } } });
+    const template = makeTemplate({}, {
+      physics: {
+        soft: { stiffness: 1, gravity: 0, drag: 0.1, wind: 0, maxAngle: 1 },
+        partial: { stiffness: 1, gravity: 0, wind: 0, maxAngle: 1 } as PhysicsPreset,
+      },
+    });
     expect(() => build(makeManifest([], skeleton), template)).toThrow(error);
+  });
+
+  it('rejects a head ellipse without size', () => {
+    const manifest = { ...makeManifest([]), headEllipse: { center: [200, 200] as [number, number], radius: [0, 100] as [number, number] } };
+    expect(() => build(manifest, makeTemplate({}))).toThrow(/radius \[0, 100\] must be above 0/);
   });
 });
 
