@@ -21,7 +21,8 @@ from PIL import Image
 from imaging import ROOT
 
 PIPELINE = ["extract_and_register_character.py", "decompose_background.py"]
-INPUTS = ["scripts", "raw_plates", "public/rig_templates"]
+# src/ and package.json let scripts/autorig.ts build Koharu's skeleton in the scratch copy.
+INPUTS = ["scripts", "raw_plates", "public/rig_templates", "src", "package.json"]
 OUTPUTS = ["public/characters/koharu", "public/scenes/sakura_street"]
 
 
@@ -47,7 +48,11 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="animify-assets-") as tmp:
         scratch = Path(tmp)
         for rel in INPUTS:
-            shutil.copytree(ROOT / rel, scratch / rel, ignore=shutil.ignore_patterns("__pycache__"))
+            if (ROOT / rel).is_dir():
+                shutil.copytree(ROOT / rel, scratch / rel, ignore=shutil.ignore_patterns("__pycache__"))
+            else:
+                shutil.copy2(ROOT / rel, scratch / rel)
+        (scratch / "node_modules").symlink_to(ROOT / "node_modules")
         for script in PIPELINE:
             print(f"Running {script} ...", flush=True)
             subprocess.run([sys.executable, str(scratch / "scripts" / script)], check=True,

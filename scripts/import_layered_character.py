@@ -2,7 +2,7 @@
 Bring a character drawn in layers into Animify.
 
     python3 scripts/import_layered_character.py ART --id ID [--name NAME]
-        [--template anime_humanoid] [--head-pivot X,Y] [--force] [--list-roles]
+        [--template anime_humanoid] [--head-joint X,Y] [--force] [--list-roles]
     python3 scripts/import_layered_character.py PACKAGE [--id ID] [--force]
 
 PACKAGE is an Animify character package (docs/character-format.md): a folder, or
@@ -25,11 +25,14 @@ an opaque background layer. PSD groups are ignored, only layer names count. A PS
 layer's own opacity is applied; group opacity, fill, blend modes, masks, clipping
 and effects are not, so bake them into the pixels first. PSDs must be 8-bit RGB.
 
-Writes public/characters/ID/ (character.json and layers/*.png). Pivots and mesh
-grids come from the template's roles; irises and highlights are clipped by the eye
-white with the same side suffix. Parts that move as one share a box, so pivots and
-deformer masks line up: each eye white with its iris, highlight and lash, and a
-role's layer with its suffixed extras (arm_left with arm_left_bracelet).
+Writes public/characters/ID/ (character.json and layers/*.png). The skeleton is
+built from the layers by scripts/autorig.ts, the app's own autorig, so Node.js must
+be on the PATH; --head-joint moves the head bone's joint, which autorig puts just
+below the head_base layer's chin. Skinning and mesh grids come from the template's
+roles; irises and highlights are clipped by the eye white with the same side
+suffix. Parts that move as one share a box, so their deformer masks line up: each
+eye white with its iris, highlight and lash, and a role's layer with its suffixed
+extras (arm_left with arm_left_bracelet).
 """
 
 from __future__ import annotations
@@ -40,6 +43,7 @@ import json
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -64,9 +68,6 @@ LAYER_PAD = 4
 # Clipped eye parts share a square box this much larger than the eye white, so the
 # iris has room to move with the gaze.
 EYE_BOX_GROWTH = 1.3
-# The head rolls about a point this far down its head_base box: the chin, where
-# the head meets the neck (higher, the chin swings sideways across the neck).
-HEAD_PIVOT_DOWN = 0.92
 # Layers are spread evenly over this z range, bottom to top.
 Z_RANGE = (-0.25, 0.25)
 # A pixel with alpha at or below this counts as empty.
@@ -80,6 +81,8 @@ MANIFEST = "character.json"
 # Where an installed manifest finds its JSON Schema, relative to itself.
 SCHEMA_REF = "../../schemas/character.schema.json"
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "public" / "schemas" / "character.schema.json"
+AUTORIG = Path(__file__).resolve().parent / "autorig.ts"
+FORMAT_VERSION = 3
 PACKAGE_SUFFIXES = (".zip", ".animify")
 # A texture is stretched to its bbox; warn when that changes its aspect ratio by
 # more than this share and by more than the bbox's rounding to whole pixels.
@@ -441,18 +444,40 @@ def match_resting_opacity(parts: List[Part], template: Dict) -> None:
 # Writing
 # ---------------------------------------------------------------------------
 
-def head_pivot(parts: List[Part], given: Optional[Tuple[float, float]]) -> List[float]:
-    if given:
-        return [given[0], given[1]]
-    head = next((p for p in parts if p.id == "head_base"), None) or next((p for p in parts if p.role == "head_base"), None)
-    if head is None:
-        raise ValueError("No head_base layer: pass --head-pivot X,Y (the point the head rolls about)")
-    x0, y0, x1, y1 = head.box
-    return [round((x0 + x1) / 2, 1), round(y0 + (y1 - y0) * HEAD_PIVOT_DOWN, 1)]
+def find_node() -> str:
+    node = shutil.which("node")
+    if node is None:
+        raise ValueError("node is not on the PATH: the skeleton is built by scripts/autorig.ts,"
+                         " which needs Node.js 22.18 or newer (https://nodejs.org)")
+    return node
+
+
+def run_autorig(manifest: Path) -> None:
+    """Fill the manifest's skeleton from its layers with scripts/autorig.ts, in place."""
+    done = subprocess.run([find_node(), str(AUTORIG), str(manifest), "--write"], capture_output=True, text=True)
+    if done.returncode != 0:
+        raise ValueError(f"scripts/autorig.ts failed on {manifest}:\n{done.stderr.strip() or done.stdout.strip()}")
+
+
+def json_number(v: float) -> str:
+    """A number as JSON.stringify writes it: 432, not 432.0."""
+    return json.dumps(int(v) if float(v).is_integer() else v)
+
+
+def move_head_joint(manifest: Path, joint: Tuple[float, float]) -> None:
+    """Put the head bone's joint (and the neck's tip, which meets it) at `joint`. Edits
+    autorig's one-bone-per-line text so the file keeps its layout."""
+    point = f"[{json_number(joint[0])}, {json_number(joint[1])}]"
+    text = manifest.read_text()
+    for bone, key in (("head", "at"), ("neck", "tip")):
+        text, count = re.subn(rf'(\{{ "name": "{bone}",[^\n]*?"{key}": )\[[^\]]*\]', rf"\g<1>{point}", text)
+        if count != 1:
+            raise ValueError(f'{manifest}: autorig wrote no "{bone}" bone with a "{key}" to move')
+    manifest.write_text(text)
 
 
 def write_character(parts: List[Part], out_dir: Path, name: str, template_name: str,
-                    size: Tuple[int, int], pivot: List[float]) -> Path:
+                    size: Tuple[int, int]) -> Path:
     layers_dir = out_dir / "layers"
     if layers_dir.exists():
         shutil.rmtree(layers_dir)
@@ -477,17 +502,17 @@ def write_character(parts: List[Part], out_dir: Path, name: str, template_name: 
 
     manifest = {
         "$schema": SCHEMA_REF,
-        "version": 2,
+        "version": FORMAT_VERSION,
         "name": name,
         "template": template_name,
         "worldHeight": WORLD_HEIGHT,
         "masterWidth": size[0],
         "masterHeight": size[1],
-        "headPivot": pivot,
         "layers": entries,
     }
     path = out_dir / "character.json"
     path.write_text(json.dumps(manifest, indent=1))
+    run_autorig(path)
     return path
 
 
@@ -589,8 +614,40 @@ def png_size(data: bytes) -> Optional[Tuple[int, int]]:
 def schema_problems(manifest) -> List[str]:
     """Where `manifest` breaks the character JSON Schema generated from src/rig/schema.ts."""
     validator = jsonschema.Draft7Validator(json.loads(SCHEMA_PATH.read_text()))
-    return [f"{'/'.join(str(p) for p in err.absolute_path) or '(root)'}: {err.message}"
-            for err in sorted(validator.iter_errors(manifest), key=lambda e: list(map(str, e.absolute_path)))]
+    problems = []
+    for err in sorted(validator.iter_errors(manifest), key=lambda e: list(map(str, e.absolute_path))):
+        message = err.message
+        if err.validator == "required" and not err.absolute_path and message.startswith("'skeleton'"):
+            message = ("no skeleton (the bones the layers bind to): build one from the layers with"
+                       " `node scripts/autorig.ts character.json --write`")
+        problems.append(f"{'/'.join(str(p) for p in err.absolute_path) or '(root)'}: {message}")
+    return problems
+
+
+def skeleton_problems(manifest: Dict, template: Dict) -> List[str]:
+    """What the app's Skeleton (src/rig/skeleton.ts) refuses that the schema cannot see."""
+    problems = []
+    presets = {**template.get("physics", {}), **manifest.get("rig", {}).get("physics", {})}
+    seen = set()
+    roots = []
+    for bone in manifest["skeleton"]:
+        name = bone["name"]
+        if name in seen:
+            problems.append(f'skeleton: two bones are named "{name}"')
+        if "parent" not in bone:
+            roots.append(name)
+        elif bone["parent"] not in seen:
+            problems.append(f'skeleton: bone "{name}" has parent "{bone["parent"]}", which is not listed before it')
+        seen.add(name)
+        if "physics" in bone:
+            if bone["physics"] not in presets:
+                problems.append(f'skeleton: bone "{name}": no physics preset "{bone["physics"]}" in the template')
+            if bone.get("tip", bone["at"]) == bone["at"]:
+                problems.append(f'skeleton: bone "{name}": a physics bone needs a tip away from its joint')
+    if len(roots) != 1:
+        problems.append(f"skeleton: exactly one bone must have no parent, not {len(roots)}"
+                        + (f" ({', '.join(roots)})" if roots else ""))
+    return problems
 
 
 def check_layer(layer: Dict, label: str, package: Package, files: Dict[str, bytes],
@@ -648,6 +705,12 @@ def read_package(package: Package) -> Tuple[Dict, Dict[str, bytes]]:
     except ValueError as err:
         fail(package.problems + [f"{MANIFEST} is not valid JSON ({err})"])
 
+    version = manifest.get("version") if isinstance(manifest, dict) else None
+    if isinstance(version, (int, float)) and not isinstance(version, bool) and version < FORMAT_VERSION:
+        fail(package.problems + [
+            f"{MANIFEST} is format version {version:g}; this Animify reads version {FORMAT_VERSION}, which rigs"
+            " the layers to a skeleton. Re-import the character from its layers (the PSD or PNG folder) with"
+            " `npm run import -- ART --id ID`"])
     problems = package.problems + schema_problems(manifest)
     if problems:
         fail(problems)
@@ -669,6 +732,9 @@ def read_package(package: Package) -> Tuple[Dict, Dict[str, bytes]]:
         fail(problems)
 
     template = load_template(manifest["template"])
+    problems = skeleton_problems(manifest, template)
+    if problems:
+        fail(problems)
     overrides = manifest.get("rig", {}).get("roles")
     known = set(template["roles"]) | (set(overrides) if isinstance(overrides, dict) else set())
     for role in sorted({layer["role"] for layer in layers} - known):
@@ -727,7 +793,9 @@ def main() -> int:
     parser.add_argument("--id", help="character folder name: a-z, 0-9, _ and - (default for a package: its name)")
     parser.add_argument("--name", help="display name (default: the id, capitalised)")
     parser.add_argument("--template", help=f"rig template (default: {DEFAULT_TEMPLATE})")
-    parser.add_argument("--head-pivot", type=parse_pair, help="X,Y the head rolls about, in the art's pixels")
+    parser.add_argument("--head-joint", type=parse_pair,
+                        help="X,Y of the head bone's joint (where the head turns on the neck), in the art's pixels;"
+                             " default: just below the head_base layer's chin")
     parser.add_argument("--force", action="store_true", help="replace the character if it already exists")
     parser.add_argument("--list-roles", action="store_true", help="print the template's roles and exit")
     args = parser.parse_args()
@@ -742,8 +810,8 @@ def main() -> int:
         parser.error("ART is required")
     package = is_package(args.art)
     if package:
-        if args.name or args.template or args.head_pivot:
-            parser.error("--name, --template and --head-pivot do not apply to a package: its character.json sets them")
+        if args.name or args.template or args.head_joint:
+            parser.error("--name, --template and --head-joint do not apply to a package: its character.json sets them")
         char_id = args.id or (args.art.name if args.art.is_dir() else args.art.stem)
         if not SAFE_ID.fullmatch(char_id):
             parser.error(f'"{char_id}" is not a usable id (a-z, 0-9, _ and -); pass --id')
@@ -753,6 +821,7 @@ def main() -> int:
         if not SAFE_ID.fullmatch(args.id):
             parser.error("--id may only contain a-z, 0-9, _ and -")
         char_id = args.id
+        find_node()
     out_dir = ROOT / "public" / "characters" / char_id
     if out_dir.exists() and not args.force:
         raise ValueError(f"{out_dir.relative_to(ROOT)} already exists; pass --force to replace it")
@@ -772,15 +841,17 @@ def main() -> int:
     size = (kept[2] - kept[0], kept[3] - kept[1])
     lay_out(parts, template)
     match_resting_opacity(parts, template)
-    # --head-pivot is in the art's pixels; the manifest uses the trimmed canvas.
-    given = (args.head_pivot[0] - kept[0], args.head_pivot[1] - kept[1]) if args.head_pivot else None
-    pivot = head_pivot(parts, given)
 
     missing = [r for r in ("head_base", "eye_sclera", "iris") if not any(p.role == r for p in parts)]
     if missing:
         print(f"  note: no layer for {', '.join(missing)}; those motions are skipped")
+    if "head_base" in missing and not args.head_joint:
+        print("  note: without head_base the head joint is a guess; pass --head-joint X,Y to place it")
 
-    manifest = write_character(parts, out_dir, args.name or args.id.replace("_", " ").title(), template_name, size, pivot)
+    manifest = write_character(parts, out_dir, args.name or args.id.replace("_", " ").title(), template_name, size)
+    if args.head_joint:
+        # --head-joint is in the art's pixels; the manifest uses the trimmed canvas.
+        move_head_joint(manifest, (args.head_joint[0] - kept[0], args.head_joint[1] - kept[1]))
     print(f"Wrote {len(parts)} layers and {manifest.relative_to(ROOT)}")
     print(f"Open it with ?character={args.id}")
     return 0

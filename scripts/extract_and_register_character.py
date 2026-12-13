@@ -46,7 +46,8 @@ from imaging import (
     tight_box,
     upscale_rgba,
 )
-from import_layered_character import SCHEMA_REF, load_template, neutral_opacity, role_for_name
+from import_layered_character import (FORMAT_VERSION, SCHEMA_REF, load_template, neutral_opacity, role_for_name,
+                                      run_autorig)
 from layer_projection import (
     DARK_LINE_LUM,
     PlateLayer,
@@ -66,8 +67,6 @@ MASTER_W = 864
 MASTER_H = 1152
 # The character's vertical centre line in master pixels (ears are mirrored about it).
 CENTRE_X = 431.5
-# The point the head turns about, in master pixels.
-HEAD_PIVOT = (CENTRE_X, 297.0)
 
 # Layer roles, pivots, mesh grids and resting opacities come from the rig template.
 TEMPLATE_NAME = "anime_humanoid"
@@ -787,17 +786,18 @@ def save_layers_and_manifest(
 
     manifest = {
         "$schema": SCHEMA_REF,
-        "version": 2,
+        "version": FORMAT_VERSION,
         "name": "Koharu",
         "template": TEMPLATE_NAME,
         "worldHeight": 1.84,
         "masterWidth": MASTER_W,
         "masterHeight": MASTER_H,
-        "headPivot": list(HEAD_PIVOT),
         "layers": layers_meta,
     }
     manifest_path = CHAR_DIR / "character.json"
     manifest_path.write_text(json.dumps(manifest, indent=1))
+    # The skeleton comes from the same autorig as an imported character's.
+    run_autorig(manifest_path)
     print(f"Wrote manifest to {manifest_path}")
     return layers_meta
 

@@ -100,7 +100,9 @@ A character package (a folder, `.zip` or `.animify` file holding
 [docs/character-format.md](docs/character-format.md)) is installed as it is:
 the importer checks it, reports every problem it finds, and copies it into
 `public/characters/<id>/`. The id defaults to the package's name; pass `--id`
-to choose another. Converters from other tools produce packages.
+to choose another. Converters from other tools produce packages. Only format
+version 3 (layers rigged to a skeleton) installs; re-import an older character
+from its layers.
 
 The rest of this section is about PSD and PNG folder input.
 
@@ -125,8 +127,10 @@ importer warns about them. Only layer names count: PSD groups are ignored.
 - A PSD must be 8-bit RGB. A layer's own opacity is applied; group opacity,
   fill, blend modes, masks, clipping and effects are not, so merge or rasterise
   those first (the importer notes each one it sees).
-- The head rolls about a point near the bottom of `head_base`. Pass
-  `--head-pivot X,Y` (in the art's pixels) to put it somewhere else.
+- The skeleton is built from the named layers by `scripts/autorig.ts`, so
+  Node.js 22.18 or newer must be on the PATH. The head turns on the head bone's
+  joint, just below the chin of `head_base`; pass `--head-joint X,Y` (in the
+  art's pixels) to put it somewhere else.
 
 The importer writes `public/characters/<id>/` (pass `--force` to replace an
 existing one); everything else (motion, expressions, physics) comes from the rig
