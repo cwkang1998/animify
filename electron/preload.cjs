@@ -1,5 +1,6 @@
 // Gives the app page the few things only the desktop app knows: where its
-// relay and OBS address are, and a way to open the output window.
+// relay and OBS address are, a way to open the output window, and saving an
+// edited character.
 const { contextBridge, ipcRenderer } = require('electron');
 
 function arg(name) {
@@ -15,4 +16,5 @@ contextBridge.exposeInMainWorld('animify', {
   openOutputWindow: (opts) => ipcRenderer.send('animify:open-output', opts),
   loadSettings: () => ipcRenderer.sendSync('animify:settings-load'),
   saveSettings: (json) => ipcRenderer.send('animify:settings-save', json),
+  saveCharacter: (id, json) => ipcRenderer.invoke('animify:save-character', id, json),
 });

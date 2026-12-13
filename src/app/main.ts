@@ -3,6 +3,7 @@ import { LiveLink, type LiveState } from '../live/link';
 import { Live2DStage } from '../stage';
 import { poseFromLandmarks, poseFromMatrix } from '../tracking/faceSolver';
 import { loadSettings, parseBackdrop, saveSettings, toBackdrop } from './settings';
+import { setupRigPanel } from './rigPanel';
 import { byId, MODES, parseMode, type Mode, type ModeEntry } from './shell';
 import { parseStageView, setupStagePanel } from './stagePanel';
 import { setupStudio } from './studio';
@@ -164,9 +165,11 @@ async function runApp(): Promise<void> {
   // --- Modes -------------------------------------------------------------------
   const studio = setupStudio({ stage, settings, persist, link, sendState, params, outputUrl: outputUrl() });
   const stagePanel = setupStagePanel(stage, params);
+  const rigPanel = setupRigPanel(stage, character);
   const modes: Record<Mode, ModeEntry> = {
     studio: studio.entry,
     stage: stagePanel.entry,
+    rig: rigPanel.entry,
   };
 
   let mode: Mode | null = null;
@@ -216,10 +219,19 @@ async function runApp(): Promise<void> {
     g: { down: stagePanel.gust },
     t: { down: () => setTalking(!talking) },
     c: { down: studio.calibrate },
+    b: { mode: 'rig', down: rigPanel.toggleBones },
+    escape: { mode: 'rig', down: rigPanel.escape },
   };
   exprBtns.slice(0, 9).forEach((btn, i) => (keys[String(i + 1)] = { down: () => setExpression(btn.dataset.expr!) }));
 
   window.addEventListener('keydown', (e) => {
+    // Undo works with a slider focused too; only text fields keep Ctrl/Cmd+Z for themselves.
+    if (mode === 'rig' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z') {
+      if (e.target instanceof Element && e.target.closest('input:not([type=range]):not([type=checkbox]), select, textarea')) return;
+      e.preventDefault();
+      rigPanel.undo();
+      return;
+    }
     if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
     if (e.target instanceof Element && e.target.closest('input, select, textarea')) return;
     const binding = keys[e.key.toLowerCase()];
@@ -238,6 +250,7 @@ async function runApp(): Promise<void> {
         poseFromMatrix,
         poseFromLandmarks,
         app: { setMode, get mode() { return mode; } },
+        rig: rigPanel.debug,
       },
     });
   }

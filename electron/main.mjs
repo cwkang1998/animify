@@ -1,8 +1,8 @@
-// Animify, the desktop app: the app window (Studio and Stage modes), an optional
+// Animify, the desktop app: the app window (Studio, Stage and Rig modes), an optional
 // frameless output window for Window Capture, and a local server that OBS Browser
 // Sources load (with a transparent background) to show the character live.
 import { app, BrowserWindow, dialog, ipcMain, session, shell, systemPreferences } from 'electron';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from './server.mjs';
@@ -19,6 +19,15 @@ const HIDDEN = process.env.ANIMIFY_HIDDEN === '1';
 const DEBUG = process.env.ANIMIFY_DEBUG === '1';
 // For automated checks: keep settings (localStorage) out of the user's own profile.
 if (process.env.ANIMIFY_USER_DATA) app.setPath('userData', process.env.ANIMIFY_USER_DATA);
+/**
+ * Where the Rig mode's Save writes `<id>/character.json`: the repo's
+ * public/characters when the app runs from source, or ANIMIFY_CHARACTERS_DIR
+ * (automated checks use a temporary folder).
+ */
+const CHARACTERS_DIR = process.env.ANIMIFY_CHARACTERS_DIR
+  ? path.resolve(process.env.ANIMIFY_CHARACTERS_DIR)
+  : path.resolve(here, '..', 'public', 'characters');
+const SAFE_ID = /^[a-z0-9_-]+$/;
 
 let port = PREFERRED_PORT;
 let mainWindow = null;
@@ -88,6 +97,33 @@ function createMainWindow() {
   });
 }
 
+/** Writes a character's edited manifest; resolves to { ok, path } or { ok: false, error }. */
+function saveCharacter(id, json) {
+  if (typeof id !== 'string' || !SAFE_ID.test(id)) return { ok: false, error: `Invalid character id "${String(id)}"` };
+  if (typeof json !== 'string') return { ok: false, error: 'Nothing to save' };
+  let manifest;
+  try {
+    manifest = JSON.parse(json);
+  } catch {
+    return { ok: false, error: 'The character is not valid JSON' };
+  }
+  if (manifest?.version !== 3 || !Array.isArray(manifest.skeleton) || manifest.skeleton.length === 0) {
+    return { ok: false, error: 'Not a version 3 character with a skeleton' };
+  }
+  if (!existsSync(CHARACTERS_DIR)) {
+    return { ok: false, error: `Saving needs the app run from its source folder: ${CHARACTERS_DIR} is missing` };
+  }
+  const file = path.resolve(CHARACTERS_DIR, id, 'character.json');
+  if (path.relative(CHARACTERS_DIR, file) !== path.join(id, 'character.json')) return { ok: false, error: 'Refused: outside the characters folder' };
+  try {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, json);
+  } catch (err) {
+    return { ok: false, error: `Could not write ${file}: ${err.message}` };
+  }
+  return { ok: true, path: file };
+}
+
 function openOutput({ backdrop = 'green', alwaysOnTop = false } = {}) {
   const transparent = backdrop === 'transparent';
   if (output) output.close();
@@ -154,6 +190,11 @@ async function main() {
   ipcMain.on('animify:settings-save', (e, json) => {
     if (e.sender !== mainWindow?.webContents || typeof json !== 'string') return;
     writeFileSync(settingsFile, json);
+  });
+
+  ipcMain.handle('animify:save-character', (e, id, json) => {
+    if (e.sender !== mainWindow?.webContents) return { ok: false, error: 'Refused: not the app window' };
+    return saveCharacter(id, json);
   });
 
   ipcMain.on('animify:open-output', (e, opts) => {

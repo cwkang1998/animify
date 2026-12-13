@@ -9,7 +9,7 @@ import { createBackgroundPlaneMaterial } from './shaders';
 
 const { clamp, lerp, degToRad } = THREE.MathUtils;
 
-export const CAMERA_PRESETS = ['stage', 'closeup', 'exploded', 'bust'] as const;
+export const CAMERA_PRESETS = ['stage', 'closeup', 'exploded', 'bust', 'rig'] as const;
 export type CameraPreset = (typeof CAMERA_PRESETS)[number];
 
 /**
@@ -53,6 +53,9 @@ const BUST_CAM_Z = 1.38;
 /** The bust view looks this far below the middle of her head, plus BUST_LOOK_BELOW_HEAD / zoom. */
 const BUST_LOOK_BELOW_CENTER = 0.08;
 const BUST_LOOK_BELOW_HEAD = 0.07;
+
+/** Rig view: her whole drawing, square on, with this much room around it. */
+const RIG_VIEW_MARGIN = 1.08;
 
 /**
  * A tracked face follows each new sample through a critically damped spring per
@@ -200,6 +203,10 @@ export class Live2DStage {
 
   private clock = new THREE.Clock();
   private elapsed = 0;
+  private readonly ray = new THREE.Vector3();
+
+  /** Called after each frame is drawn, for overlays that follow the live pose. */
+  public onFrame: (() => void) | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     // alpha: true so the transparent backdrop composites (premultiplied) over whatever is behind the page.
@@ -312,6 +319,21 @@ export class Live2DStage {
 
   public worldToMaster(p: readonly [number, number]): [number, number] {
     return this.rig.groupToMaster(p);
+  }
+
+  /** Writes where world point `p` is drawn into `out`, in the canvas's CSS pixels (x right, y down). */
+  public worldToCanvas(p: THREE.Vector3, out: THREE.Vector2): THREE.Vector2 {
+    const v = this.ray.copy(p).project(this.camera);
+    const { clientWidth, clientHeight } = this.renderer.domElement;
+    return out.set((v.x + 1) * 0.5 * clientWidth, (1 - v.y) * 0.5 * clientHeight);
+  }
+
+  /** The world point on the plane z = `z` under canvas CSS pixel (x, y). */
+  public canvasToWorld(x: number, y: number, z = 0): THREE.Vector3 {
+    const { clientWidth, clientHeight } = this.renderer.domElement;
+    const origin = this.camera.position;
+    const dir = this.ray.set((x / clientWidth) * 2 - 1, 1 - (y / clientHeight) * 2, 0.5).unproject(this.camera).sub(origin);
+    return origin.clone().addScaledVector(dir, (z - origin.z) / dir.z);
   }
 
   private async loadTexture(url: string): Promise<THREE.Texture> {
@@ -622,6 +644,7 @@ export class Live2DStage {
     this.updatePetals(t, dt, wind);
     this.updateCamera(dt);
     this.renderer.render(this.scene, this.camera);
+    this.onFrame?.();
   };
 
   private easeFace(dt: number): void {
@@ -703,6 +726,15 @@ export class Live2DStage {
       const viewHeight = 2 * camZ * Math.tan(degToRad(CAM_FOV / 2));
       const y = headY - BUST_LOOK_BELOW_HEAD / this.framing.zoom - this.framing.offsetY * viewHeight * 0.33;
       this.camTargetPos.set(walkX, y, camZ);
+      this.camTargetLook.set(walkX, y, 0);
+    } else if (this.preset === 'rig') {
+      const m = this.characterManifest;
+      const top = this.rig.masterToGroup([0, 0])[1];
+      const height = top - this.rig.groundY;
+      const width = (height * m.masterWidth) / m.masterHeight;
+      const fit = Math.max(height, width / this.camera.aspect);
+      const y = (top + this.rig.groundY) / 2;
+      this.camTargetPos.set(walkX, y, (RIG_VIEW_MARGIN * fit) / (2 * Math.tan(degToRad(CAM_FOV / 2))));
       this.camTargetLook.set(walkX, y, 0);
     } else {
       this.camTargetPos.copy(EXPLODED_CAM_POS);

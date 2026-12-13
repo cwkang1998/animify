@@ -5,15 +5,18 @@ Each character is a stack of cut-out layers drawn as deformable meshes in
 Three.js; a rig template says how every layer moves (head turn, gaze, blink,
 breathing, hair and cloth springs, wind, expressions, talking).
 
-Animify is one app with two modes, picked by the tabs at the top of the side panel:
+Animify is one app with three modes, picked by the tabs at the top of the side panel:
 
 - **Studio** drives the puppet from your webcam and sends it to OBS: camera,
   calibration, background, framing, tuning and the OBS address.
 - **Stage** puts her in the Sakura Street scene: she follows the pointer and walks,
   with the Stage, Closeup and Layers views, the mesh overlay and wind gusts.
+- **Rig** shows her skeleton over her for checking and fixing the rig: a slider
+  per signal to pose her, skin weights per bone, joints to drag, Undo, Auto-rig
+  and Save (see [Rig mode](docs/character-format.md#rig-mode)).
 
-Expressions and talking sit above the tabs and work in both. Face tracking keeps
-running in either mode, and OBS keeps receiving her bust shot.
+Expressions and talking sit above the tabs and work in every mode. Face tracking
+keeps running in every mode, and OBS keeps receiving her bust shot.
 
 ```bash
 npm install
@@ -34,18 +37,21 @@ Keys (ignored while typing in a field):
 
 | Key | Does | Mode |
 | --- | --- | --- |
-| **1**–**9** | Expressions | both |
-| **T** | Start and stop talking (shown when the character's rig has a mouth) | both |
-| **C** | Calibrate the resting face (camera on) | both |
-| **W** | Show the meshes | both |
-| **G** | Send a gust of wind | both |
+| **1**–**9** | Expressions | all |
+| **T** | Start and stop talking (shown when the character's rig has a mouth) | all |
+| **C** | Calibrate the resting face (camera on) | all |
+| **W** | Show the meshes | all |
+| **G** | Send a gust of wind | all |
 | **V** | Cycle the Stage, Closeup and Layers views | Stage |
 | **A/D** or **←/→** | Walk (hold) | Stage |
+| **B** | Show and hide the bones | Rig |
+| **Esc** | Deselect the bone (during a drag: put the joint back) | Rig |
+| **Ctrl+Z** / **⌘Z** | Undo the last skeleton edit (also with a slider focused) | Rig |
 
 The Stage panel has walk buttons for touch screens.
 
 Pick a character and scene with `?character=<id>&scene=<id>` (defaults:
-`koharu`, `sakura_street`) and the mode with `mode=studio|stage` (otherwise the
+`koharu`, `sakura_street`) and the mode with `mode=studio|stage|rig` (otherwise the
 last one used). Other query parameters, used for screenshots:
 `preset=stage|closeup|exploded` (opens Stage in that view), `expr=<expression>`,
 `gaze=x,y` (locks the gaze, -1..1), `walk=x` (starting position),
@@ -134,7 +140,9 @@ importer warns about them. Only layer names count: PSD groups are ignored.
 
 The importer writes `public/characters/<id>/` (pass `--force` to replace an
 existing one); everything else (motion, expressions, physics) comes from the rig
-template.
+template. Then open the app's Rig tab to check the skeleton against the art, fix
+joints by dragging them and save
+([Rig mode](docs/character-format.md#rig-mode)).
 
 ## Asset pipeline
 
@@ -171,7 +179,7 @@ another binary).
 npm run typecheck
 npm test             # rig engine, talking, JSON Schemas and every installed character; importer
 npm run test:assets  # rebuilds Koharu and Sakura Street (about a minute) and checks they match public/
-npm run test:e2e     # builds, then drives the desktop app like a user (Studio, Stage, OBS output, settings)
+npm run test:e2e     # builds, then drives the desktop app like a user (Studio, Stage, Rig, OBS output, settings)
 ```
 
 `npm test` also loads and animates every character in `public/characters/`, so

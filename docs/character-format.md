@@ -192,7 +192,35 @@ along each limb's middle line, and the physics chains along the hanging parts
 (a side lock's root where it comes out from under the fringe). It prints the
 bones; `--write` stores them and makes the manifest version 3; `--preview
 out.png` draws them over the layers at rest so you can check each joint against
-the art. Edit `at`/`tip` by hand where the draft is off.
+the art. Edit `at`/`tip` by hand where the draft is off, or in the app's Rig mode.
+
+### Rig mode
+
+The app's **Rig** tab is for checking and fixing a character's rig on the
+character itself, live:
+
+- **Bones.** The skeleton is drawn over her as it moves, physics included: each
+  bone a wedge from its joint to its tip, blue for posed bones, pink for physics
+  bones, gold for the selected one. `B` hides and shows it.
+- **Select** a bone by clicking it on her or in the bone tree; `Esc` deselects.
+- **Weights.** With a bone selected, the Weights overlay tints every part of the
+  layers it moves by its skin weight, blue (little) to red (all).
+- **Pose.** A slider per signal (`head.yaw`, `head.pitch`, `head.roll`,
+  `eye.openL/R`, where she looks, `mouth.open/wide/smile/shiftX`, and every
+  expression param) holds that signal where you put it; everything else
+  (tracking, idle motion, physics) keeps running, so turning her head shows the
+  hair swing through. Click a held value to let it go; **Release all**, or
+  leaving the tab, lets every one go.
+- **Edit.** Drag a joint (or the free end of a bone nothing hangs from) to move
+  its `at` (or `tip`); a parent bone whose tip sat on the joint keeps ending
+  there. She is rebuilt from the edited manifest as you drag. **Undo**
+  (`Ctrl+Z` / `⌘Z`) steps back through the edits; **Auto-rig** redraws the whole
+  skeleton as `scripts/autorig.ts` does.
+- **Save** writes `public/characters/<id>/character.json` when the desktop app
+  runs from source, formatted like the autorig writes it (one bone per line); a
+  browser downloads the file instead. Only a version 3 manifest with a skeleton
+  is written. The open app keeps the edited character; `npm run app`, which
+  builds first, starts with the saved one.
 
 ## Skinning
 

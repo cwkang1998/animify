@@ -1,7 +1,7 @@
 import type { BackdropSetting } from './settings';
 
 /** The app's modes, in tab order. A new mode is one entry here and one in the registry in main.ts. */
-export const MODES = ['studio', 'stage'] as const;
+export const MODES = ['studio', 'stage', 'rig'] as const;
 export type Mode = (typeof MODES)[number];
 
 export function parseMode(value: unknown): Mode | null {
@@ -28,7 +28,11 @@ export interface AnimifyBridge {
   /** The saved settings JSON from the app's profile, or null. */
   loadSettings(): string | null;
   saveSettings(json: string): void;
+  /** Writes `json` as characters/<id>/character.json (public/ when run from source). */
+  saveCharacter(id: string, json: string): Promise<SaveResult>;
 }
+
+export type SaveResult = { ok: true; path: string } | { ok: false; error: string };
 
 declare global {
   interface Window {

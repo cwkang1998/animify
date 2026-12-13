@@ -52,6 +52,20 @@ body,
   cursor: grabbing;
 }
 
+/* Rig mode: the skeleton and weights, drawn over the character; the stage canvas takes the clicks. */
+#rig-overlay {
+  display: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+body[data-mode='rig'] #rig-overlay {
+  display: block;
+}
+
 .chip {
   appearance: none;
   border: 0;
@@ -562,6 +576,179 @@ input:focus-visible {
 .slider input {
   width: 100%;
   accent-color: var(--ribbon);
+}
+
+/* Rig panel */
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.legend[hidden],
+.ramp-key[hidden] {
+  display: none;
+}
+
+.ramp-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend .key {
+  width: 10px;
+  height: 10px;
+  margin-left: 4px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(24, 18, 28, 0.75);
+}
+
+.legend .key:first-child {
+  margin-left: 0;
+}
+
+.key.is-bone {
+  background: #2f80ff;
+}
+
+.key.is-physics {
+  background: #ff4fa8;
+}
+
+.key.is-selected {
+  background: #ffc53d;
+}
+
+.legend .ramp {
+  width: 72px;
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #2850ff, #00c8ff, #28dc5a, #ffdc00, #ff3228);
+}
+
+.bone-tree {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.bone {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  appearance: none;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  padding: 3px 8px 3px calc(8px + var(--depth, 0) * 12px);
+  cursor: pointer;
+}
+
+.bone::before {
+  content: '';
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #2f80ff;
+}
+
+.bone.physics::before {
+  background: #ff4fa8;
+}
+
+.bone:hover {
+  background: rgba(47, 31, 28, 0.06);
+}
+
+.bone[aria-pressed='true'] {
+  background: var(--ribbon);
+  color: var(--cel-solid);
+}
+
+.bone[aria-pressed='true']::before {
+  background: #ffc53d;
+}
+
+.bone:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: -1px;
+}
+
+.param-group {
+  margin-top: 12px;
+}
+
+.param-group h3 {
+  display: inline;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.param-group .help {
+  margin: 4px 0 2px;
+  font-size: 12px;
+}
+
+.param {
+  display: grid;
+  grid-template-columns: 104px 1fr 46px;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.param label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.param input {
+  width: 100%;
+  accent-color: #8c817c;
+}
+
+.param[data-pinned='true'] input {
+  accent-color: var(--ribbon);
+}
+
+.param-value {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.param[data-pinned='true'] .param-value {
+  color: var(--ribbon);
+  font-weight: 700;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.param[data-pinned='true'] .param-value::after {
+  content: ' \00d7';
 }
 
 .electron-only {

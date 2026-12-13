@@ -13,6 +13,7 @@
     <div id="app">
       <main class="monitor" id="monitor">
         <canvas id="stage-canvas" aria-label="Live character"></canvas>
+        <canvas id="rig-overlay" aria-hidden="true"></canvas>
         <p class="badge" id="face-badge" data-state="off">Camera off</p>
       </main>
 
@@ -93,7 +94,7 @@
 
           <section class="block" aria-labelledby="obs-title">
             <h2 id="obs-title">OBS</h2>
-            <p class="help">Add a <b>Browser Source</b> with this address. It follows the app live, in either mode, with a transparent background.</p>
+            <p class="help">Add a <b>Browser Source</b> with this address. It follows the app live, in every mode, with a transparent background.</p>
             <div class="row">
               <input class="url" id="obs-url" readonly aria-label="OBS Browser Source address" />
               <button class="btn" id="btn-copy">Copy</button>
@@ -132,6 +133,42 @@
               <button class="btn" id="walk-left" aria-label="Walk left">&#9664; Left</button>
               <button class="btn" id="walk-right" aria-label="Walk right">Right &#9654;</button>
             </div>
+          </section>
+        </div>
+
+        <div class="mode-panel" id="panel-rig" hidden>
+          <section class="block" aria-labelledby="overlay-title">
+            <h2 id="overlay-title">Show</h2>
+            <div class="chips" role="group" aria-labelledby="overlay-title">
+              <button class="chip" id="btn-bones" aria-pressed="true" title="Draw the skeleton over her">Bones <kbd>B</kbd></button>
+              <button class="chip" id="btn-weights" aria-pressed="false" title="Tint her by how much the selected bone moves each part">Weights</button>
+            </div>
+            <p class="legend"><i class="key is-bone"></i>Bone <i class="key is-physics"></i>Swings (physics) <i class="key is-selected"></i>Selected</p>
+            <p class="legend" id="weights-help" hidden><span></span><span class="ramp-key">none <i class="ramp"></i> all</span></p>
+          </section>
+
+          <section class="block" aria-labelledby="bones-title">
+            <h2 id="bones-title">Skeleton</h2>
+            <p class="help">Drag a joint (or the free end of a bone) on her to move it; she is rebuilt as you drag. <kbd>Esc</kbd> deselects, <kbd>Ctrl</kbd>/<kbd>&#8984;</kbd>+<kbd>Z</kbd> undoes.</p>
+            <div class="bone-tree" id="bone-tree" role="group" aria-labelledby="bones-title"></div>
+            <p class="status" id="bone-info"></p>
+            <div class="row">
+              <button class="btn" id="btn-undo" disabled>Undo</button>
+              <button class="btn" id="btn-autorig" title="Redraw the skeleton from her layers' shapes">Auto-rig</button>
+              <button class="btn primary" id="btn-save" title="Write character.json">Save</button>
+            </div>
+            <p class="status" id="rig-status" role="status"></p>
+          </section>
+
+          <section class="block" aria-labelledby="pose-title">
+            <h2 id="pose-title">Pose</h2>
+            <p class="help">Drag a slider to hold that signal; tracking and idle motion move the rest, and physics keeps swinging. Click a held value to let it go.</p>
+            <div id="rig-signals"></div>
+            <details class="param-group">
+              <summary><h3>Expression params (<span id="rig-params-count">0</span>)</h3></summary>
+              <div id="rig-params"></div>
+            </details>
+            <button class="btn quiet" id="btn-release">Release all</button>
           </section>
         </div>
       </aside>
